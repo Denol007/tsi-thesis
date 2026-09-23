@@ -1,0 +1,56 @@
+<!-- Go2 scene for the DDS bridge.
+     Wraps the Menagerie model and adds what the Unitree stack expects but the
+     bare model has none of: an IMU site + sensors, foot contact sensors, and a
+     site for the L1 LiDAR at roughly its real mounting point on the head. -->
+<mujoco model="go2 dds scene">
+  <include file="go2.xml"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.35 0.35 0.35" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="-130" elevation="-20" offwidth="1280" offheight="720"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge" rgb1="0.2 0.3 0.4"
+             rgb2="0.1 0.2 0.3" markrgb="0.8 0.8 0.8" width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.2"/>
+    <material name="wall" rgba="0.55 0.55 0.6 1"/>
+    <material name="box"  rgba="0.72 0.45 0.2 1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="groundplane"/>
+
+    <!-- something for the LiDAR to actually see -->
+    <geom name="wall_n" type="box" size="6 0.1 1.0" pos="0  5 1.0" material="wall"/>
+    <geom name="wall_s" type="box" size="6 0.1 1.0" pos="0 -5 1.0" material="wall"/>
+    <geom name="wall_e" type="box" size="0.1 5 1.0" pos="6  0 1.0" material="wall"/>
+    <geom name="wall_w" type="box" size="0.1 5 1.0" pos="-6 0 1.0" material="wall"/>
+    <geom name="box1" type="box" size="0.3 0.3 0.3" pos="2.2  0.9 0.3" material="box"/>
+    <geom name="box2" type="box" size="0.25 0.5 0.2" pos="-1.8 1.7 0.2" material="box"/>
+    <geom name="box3" type="box" size="0.4 0.2 0.5" pos="1.2 -2.3 0.5" material="box"/>
+    <geom name="step" type="box" size="1.0 0.5 0.06" pos="3.4 -1.2 0.06" material="box"/>
+  </worldbody>
+
+  <sensor>
+    <!-- body IMU, matching LowState.imu_state -->
+    <framequat      name="imu_quat"  objtype="site" objname="imu"/>
+    <gyro           name="imu_gyro"  site="imu"/>
+    <accelerometer  name="imu_acc"   site="imu"/>
+    <framepos       name="body_pos"  objtype="site" objname="imu"/>
+    <framelinvel    name="body_vel"  objtype="site" objname="imu"/>
+    <!-- foot contact -> LowState.foot_force -->
+    <touch name="FR_touch" site="FR_foot_site"/>
+    <touch name="FL_touch" site="FL_foot_site"/>
+    <touch name="RR_touch" site="RR_foot_site"/>
+    <touch name="RL_touch" site="RL_foot_site"/>
+  </sensor>
+
+  <keyframe>
+    <key name="stand" qpos="0 0 0.32 1 0 0 0  0 0.9 -1.8  0 0.9 -1.8  0 0.9 -1.8  0 0.9 -1.8"
+         ctrl="0 0 0 0 0 0 0 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>

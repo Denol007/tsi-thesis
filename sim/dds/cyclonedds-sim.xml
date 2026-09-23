@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Config for the sim container.
+     No <SharedMemory> element: this CycloneDDS is built without iceoryx, so the
+     element is unknown and makes participant creation fail with a bare
+     DDS_RETCODE_ERROR. SHM is off by default anyway, which is what we want here
+     (RouDi does not run under Docker Desktop). -->
+<CycloneDDS><Domain Id="any">
+  <General>
+    <Interfaces><NetworkInterface autodetermine="true" priority="default" multicast="default"/></Interfaces>
+    <AllowMulticast>true</AllowMulticast>
+  </General>
+  <Discovery><EnableTopicDiscoveryEndpoints>true</EnableTopicDiscoveryEndpoints></Discovery>
+</Domain></CycloneDDS>

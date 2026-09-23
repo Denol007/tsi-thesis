@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- Native macOS config: loopback only.
+     Deliberate: the real Go2 sits on the same WiFi as this Mac, and the sim
+     publishes the SAME topic names on the SAME domain 0. Binding to lo0 keeps
+     the simulated rt/lowstate etc. off the LAN entirely.
+     No <SharedMemory> element - this CycloneDDS is built without iceoryx and the
+     unknown element makes participant creation fail. -->
+<CycloneDDS><Domain Id="any">
+  <General>
+    <Interfaces><NetworkInterface name="lo0" priority="default" multicast="true"/></Interfaces>
+    <AllowMulticast>true</AllowMulticast>
+  </General>
+  <Discovery>
+    <ParticipantIndex>auto</ParticipantIndex>
+    <Peers><Peer address="localhost"/></Peers>
+  </Discovery>
+</Domain></CycloneDDS>

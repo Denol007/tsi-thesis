@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# One-time setup. Fetches third-party sources (not vendored here, so their
+# licences stay with them), patches the Go2 MJCF, and builds what you asked for.
+#
+#   scripts/setup.sh              docker images only
+#   scripts/setup.sh --native     + macOS venv for the native mjpython window
+#   scripts/setup.sh --all        both
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+V="$ROOT/vendor"
+NATIVE=0; DOCKER=1
+for a in "$@"; do
+  case "$a" in
+    --native) NATIVE=1; DOCKER=0 ;;
+    --all)    NATIVE=1; DOCKER=1 ;;
+    --docker) DOCKER=1 ;;
+  esac
+done
+mkdir -p "$V"
+
+fetch() {  # url dir name
+  local url="$1" dir="$2" name="$3"
+  if [ -d "$dir" ]; then echo "[skip] $name already present"; return; fi
+  echo "[fetch] $name"
+  local tmp; tmp="$(mktemp -d)"
+  curl -fsSL --retry 3 -o "$tmp/a.tar.gz" "$url"
+  tar -xzf "$tmp/a.tar.gz" -C "$tmp"
+  mv "$tmp"/*/ "$dir"
+  rm -rf "$tmp"
+}
+
+fetch https://github.com/google-deepmind/mujoco_menagerie/archive/refs/heads/main.tar.gz \
+      "$V/mujoco_menagerie" "mujoco_menagerie (Go2 MJCF, Apache-2.0)"
+fetch https://github.com/TATP-233/MuJoCo-LiDAR/archive/refs/heads/main.tar.gz \
+      "$V/MuJoCo-LiDAR" "MuJoCo-LiDAR"
+fetch https://github.com/unitreerobotics/unitree_sdk2_python/archive/refs/heads/master.tar.gz \
+      "$V/unitree_sdk2_python" "unitree_sdk2_python (DDS IDL)"
+
+echo "[model] patching Go2 MJCF"
+python3 "$ROOT/idl/patches/patch_model.py" \
+        "$V/mujoco_menagerie/unitree_go2" "$ROOT/sim/model"
+
+echo "[idl] assembling message package"
+python3 "$ROOT/idl/patches/install_idl.py" \
+        "$V/unitree_sdk2_python/unitree_sdk2py" "$ROOT/idl" "$ROOT/pkg"
+
+if [ "$DOCKER" = 1 ]; then
+  command -v docker >/dev/null || { echo "docker not found"; exit 1; }
+  echo "[docker] building images (this takes a while the first time)"
+  docker build --platform linux/arm64 -t go2-sim:latest \
+    --build-arg X= -f "$ROOT/sim/Dockerfile" "$ROOT" 
+  docker build --platform linux/arm64 -t go2-sim:tk    "$ROOT/sim/rc"
+  docker build --platform linux/arm64 -t go2-rviz:gui  "$ROOT/sim/rviz"
+  docker network inspect go2net >/dev/null 2>&1 || docker network create go2net >/dev/null
+  echo "[docker] done"
+fi
+
+if [ "$NATIVE" = 1 ]; then
+  [ "$(uname -s)" = "Darwin" ] || { echo "--native is macOS only"; exit 1; }
+  N="$ROOT/native"; mkdir -p "$N"
+  if [ ! -f "$N/cyclonedds/lib/libddsc.dylib" ]; then
+    echo "[native] building CycloneDDS (no homebrew formula exists)"
+    rm -rf "$N/src"; mkdir -p "$N/src"
+    git clone --depth 1 -b "${CDDS_VER:-0.10.5}" \
+      https://github.com/eclipse-cyclonedds/cyclonedds.git "$N/src/cdds" >/dev/null 2>&1
+    cmake -S "$N/src/cdds" -B "$N/src/cdds/build" -DCMAKE_INSTALL_PREFIX="$N/cyclonedds" \
+      -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF -DENABLE_SECURITY=OFF \
+      -DENABLE_TOPIC_DISCOVERY=ON -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$N/src/cdds/build" --target install -j"$(sysctl -n hw.ncpu)" >/dev/null
+    rm -rf "$N/src"
+  fi
+  echo "[native] python venv"
+  [ -d "$N/venv" ] || python3 -m venv "$N/venv"
+  CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q --upgrade pip
+  CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q \
+    "numpy>=1.24,<2" scipy mujoco cyclonedds==0.10.2
+  "$N/venv/bin/pip" install -q --no-deps "$V/MuJoCo-LiDAR"
+  CYCLONEDDS_HOME="$N/cyclonedds" DYLD_LIBRARY_PATH="$N/cyclonedds/lib" \
+    "$N/venv/bin/python" -c "import mujoco,cyclonedds,mujoco_lidar,tkinter;print('[native] ok')"
+fi
+echo
+echo "setup complete.  next:  scripts/run-all.sh   (or run-sim.sh / run-native.sh)"
