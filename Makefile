@@ -1,4 +1,4 @@
-.PHONY: setup setup-native sim gui native all run web monitor stop clean preflight publish backup record
+.PHONY: setup setup-native sim gui native all run web monitor stop clean preflight publish backup record telemetry
 
 setup:         ## fetch deps + build docker images
 	@scripts/setup.sh
@@ -19,6 +19,8 @@ backup:        ## image a physical robot's eMMC   (ROBOT=user@host)
 	@scripts/backup-robot.sh $(ROBOT)
 record:        ## record a physical robot's DDS bus (ROBOT=user@host SECS=45)
 	@scripts/record-robot.sh $(ROBOT) $(or $(SECS),45)
+telemetry:     ## telemetry window only
+	@scripts/run-native.sh telemetry
 monitor:       ## live DDS rates
 	@scripts/run-sim.sh monitor
 preflight:     ## check nothing private is tracked before publishing

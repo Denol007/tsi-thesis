@@ -16,9 +16,13 @@ export DYLD_LIBRARY_PATH="$N/cyclonedds/lib:${DYLD_LIBRARY_PATH:-}"
 export CYCLONEDDS_URI="file://$ROOT/sim/native/cyclonedds-native.xml"
 export MUJOCO_GL=glfw
 case "${1:-both}" in
-  sim) exec "$N/venv/bin/mjpython" "$ROOT/sim/native/go2_sim_native.py" "${@:2}" ;;
-  rc)  exec "$N/venv/bin/python"   "$ROOT/sim/native/rc_tk.py" ;;
-  *)   "$N/venv/bin/python" "$ROOT/sim/native/rc_tk.py" &
-       RC=$!; trap 'kill $RC 2>/dev/null || true' EXIT
+  sim)       exec "$N/venv/bin/mjpython" "$ROOT/sim/native/go2_sim_native.py" "${@:2}" ;;
+  rc)        exec "$N/venv/bin/python"   "$ROOT/sim/native/rc_tk.py" ;;
+  telemetry) exec "$N/venv/bin/python"   "$ROOT/sim/native/telemetry_tk.py" ;;
+  *)   # three windows: remote, telemetry, and the MuJoCo viewer on the main
+       # thread. Closing the viewer takes the other two down with it.
+       "$N/venv/bin/python" "$ROOT/sim/native/rc_tk.py" &        RC=$!
+       "$N/venv/bin/python" "$ROOT/sim/native/telemetry_tk.py" & TM=$!
+       trap 'kill $RC $TM 2>/dev/null || true' EXIT
        "$N/venv/bin/mjpython" "$ROOT/sim/native/go2_sim_native.py" --show-lidar "${@:2}" ;;
 esac

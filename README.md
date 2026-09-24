@@ -24,7 +24,10 @@ scripts/setup.sh --native   # CycloneDDS + venv (macOS)
 scripts/run-native.sh       # MuJoCo viewer app + Python Tk remote
 ```
 
-Two real windows: MuJoCo's own viewer and a Tk remote. Nothing in a browser.
+Three real windows: MuJoCo's own viewer, the RC remote, and a telemetry panel
+showing every value the robot publishes — 12 motors (q/dq/tau/temp), IMU with a
+unit-norm check, foot contact, BMS, LiDAR frame stats and body pose. Nothing in
+a browser.
 DDS is pinned to `lo0`, so the simulated topics never reach the LAN a real Go2
 might be on.
 
@@ -117,7 +120,7 @@ Pose control measures ±20° roll, ±21° pitch, body height 0.23–0.38 m.
 | script | what it does |
 |---|---|
 | `setup.sh [--native\|--docker\|--all]` | fetch deps, patch the MJCF, assemble the IDL package, build images / venv |
-| `run-native.sh [sim\|rc\|both]` | **default** — MuJoCo viewer app + Python Tk remote, no browser |
+| `run-native.sh [sim\|rc\|telemetry\|both]` | **default** — MuJoCo viewer + Tk remote + telemetry window, no browser |
 | `run-sim.sh [monitor\|stop]` | containerised sim + MJPEG viewer + web remote |
 | `run-gui.sh` | RViz2 + Tk remote as windows on one desktop, over VNC |
 | `stop.sh` | stop everything, native and containers |
