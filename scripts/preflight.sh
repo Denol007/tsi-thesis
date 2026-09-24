@@ -34,14 +34,17 @@ else
 fi
 
 echo "[4] secrets"
-HITS=$(git ls-files -z | xargs -0 grep -InE \
+# exclude this script: its own pattern literal contains "BEGIN ... PRIVATE KEY",
+# so scanning itself made the check fail every time.
+SCAN() { git ls-files -z -- . ':!scripts/preflight.sh'; }
+HITS=$(SCAN | xargs -0 grep -InE \
   '(BEGIN [A-Z ]*PRIVATE KEY|ssh-rsa AAAA|aws_secret|api[_-]?key[[:space:]]*=[[:space:]]*.{8}|Bearer [A-Za-z0-9._-]{20})' \
   2>/dev/null | head -5)
 if [ -n "$HITS" ]; then echo "$HITS" | sed 's/^/           /'; note "FAIL" "possible secret"; FAIL=1
 else note "ok" "no key material"; fi
 
 echo "[5] robot identifiers (IP / SSID / MAC / local paths)"
-HITS=$(git ls-files -z | xargs -0 grep -InE \
+HITS=$(SCAN | xargs -0 grep -InE \
   '192\.168\.(88|123)\.|([0-9a-f]{2}:){5}[0-9a-f]{2}|/Users/[a-z]+/' 2>/dev/null | head -5)
 if [ -n "$HITS" ]; then echo "$HITS" | sed 's/^/           /'; note "WARN" "check these before a public push"
 else note "ok" "none"; fi
