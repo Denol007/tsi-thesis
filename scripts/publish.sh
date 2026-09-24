@@ -4,6 +4,7 @@
 #   scripts/publish.sh                      private repo named after the dir
 #   scripts/publish.sh my-name              private, chosen name
 #   scripts/publish.sh my-name --public     public (asks twice)
+#   scripts/publish.sh my-name --yes        skip the confirm (private only)
 #
 # Runs scripts/preflight.sh first and refuses to push if it fails — this tree
 # was extracted from a working directory that also holds full disk images of a
@@ -13,8 +14,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 NAME="${1:-$(basename "$ROOT")}"
-VIS=private
-for a in "$@"; do [ "$a" = "--public" ] && VIS=public; done
+VIS=private; YES=0
+for a in "$@"; do
+  [ "$a" = "--public" ] && VIS=public
+  [ "$a" = "--yes" ] && YES=1
+done
 
 command -v gh >/dev/null || { echo "gh not installed: brew install gh"; exit 1; }
 gh auth status >/dev/null 2>&1 || { echo "not logged in: gh auth login"; exit 1; }
@@ -35,7 +39,9 @@ if [ "$VIS" = public ]; then
   echo "THIS WILL BE PUBLIC. tools/ contains scripts for imaging a Go2's eMMC."
   read -r -p "type PUBLIC to confirm: " c; [ "$c" = "PUBLIC" ] || { echo aborted; exit 1; }
 fi
-read -r -p "push to github as $VIS? [y/N] " y; [ "$y" = y ] || { echo aborted; exit 1; }
+if [ "$YES" != 1 ]; then
+  read -r -p "push to github as $VIS? [y/N] " y; [ "$y" = y ] || { echo aborted; exit 1; }
+fi
 
 if git remote get-url origin >/dev/null 2>&1; then
   echo "origin exists -> pushing"

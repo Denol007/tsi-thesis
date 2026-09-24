@@ -17,17 +17,32 @@ isn't a robot.
                                             /lowstate /utlidar/cloud /tf ...
 ```
 
+## Requirements
+
+* macOS on Apple Silicon (developed on an M4 Pro) or Linux arm64
+* Docker Desktop — for the containerised path, RViz and the Unitree userland
+* Python 3.10+ — MuJoCo-LiDAR needs it; the Go2's own rootfs ships 3.8, which is
+  why the simulator runs in its own environment rather than inside that image
+* `cmake` and `git` — CycloneDDS has no Homebrew formula and is built from source
+
 ## Quick start (native windows, no browser)
 
 ```bash
 scripts/setup.sh --native   # CycloneDDS + venv (macOS)
-scripts/run-native.sh       # MuJoCo viewer app + Python Tk remote
+scripts/run-native.sh       # or: make run
 ```
 
-Three real windows: MuJoCo's own viewer, the RC remote, and a telemetry panel
-showing every value the robot publishes — 12 motors (q/dq/tau/temp), IMU with a
-unit-norm check, foot contact, BMS, LiDAR frame stats and body pose. Nothing in
-a browser.
+Three real windows, nothing in a browser:
+
+| window | |
+|---|---|
+| **MuJoCo viewer** | the simulator's own OpenGL window, with the live LiDAR cloud overlaid |
+| **RC remote** | dual sticks, D-pad, ABXY, shoulders, and the full combo table on its screen |
+| **Telemetry** | 12 motors (q/dq/tau/temp/lost), IMU with a live unit-norm check, foot contact and stance count, BMS with cell spread, LiDAR frame stats, body pose, per-topic Hz |
+
+The telemetry window is a pure DDS subscriber with no reference to the
+simulator, so the same window works pointed at a real robot's bus.
+
 DDS is pinned to `lo0`, so the simulated topics never reach the LAN a real Go2
 might be on.
 
@@ -43,6 +58,20 @@ scripts/stop.sh
 RViz needs the containerised sim: the native sim's loopback bus is unreachable
 from containers on Docker Desktop for macOS, so the native window and RViz are
 mutually exclusive. `make monitor` prints live DDS rates either way.
+
+## Verified
+
+Measured on this model, not asserted:
+
+| | |
+|---|---|
+| physics | 500.0 Hz `rt/lowstate`, realtime factor 1.00 |
+| LiDAR | 14.7 Hz, ~2500 pts/frame (a real L1 capture gave 1364–2365) |
+| locomotion | stable indefinitely at ±0.9 m/s, roll σ ≈ 1.5°, pitch σ ≈ 1.0°, height held within 1 cm |
+| pose control | ±20° roll, ±21° pitch, 0.23–0.38 m height |
+| mass | 15.206 kg vs Unitree's published "about 15 kg" |
+| ROS 2 | `rmw_cyclonedds` sees `/lowstate`, `/lowcmd`, `/sportmodestate`, `/utlidar/cloud`, `/utlidar/imu`, `/wirelesscontroller`; `ros2 topic echo /utlidar/imu` decodes |
+| behaviours | all 12 animations recover to a clean stand; all 4 gaits stable |
 
 ## What it publishes
 
