@@ -17,26 +17,29 @@ isn't a robot.
                                             /lowstate /utlidar/cloud /tf ...
 ```
 
-## Quick start
+## Quick start (native windows, no browser)
 
 ```bash
-scripts/setup.sh          # fetch deps, patch the model, build images
-scripts/run-all.sh        # simulator + RViz + remote
+scripts/setup.sh --native   # CycloneDDS + venv (macOS)
+scripts/run-native.sh       # MuJoCo viewer app + Python Tk remote
+```
+
+Two real windows: MuJoCo's own viewer and a Tk remote. Nothing in a browser.
+DDS is pinned to `lo0`, so the simulated topics never reach the LAN a real Go2
+might be on.
+
+## Alternative: containers, web remote and RViz
+
+```bash
+scripts/setup.sh            # build docker images
+scripts/run-sim.sh          # sim + web remote  -> http://localhost:8080
+scripts/run-gui.sh          # RViz2 + Tk remote -> vnc://localhost:5900  (pw: go2)
 scripts/stop.sh
 ```
 
-| | |
-|---|---|
-| web remote + 3D view | http://localhost:8080 |
-| RViz2 + Tk remote | `vnc://localhost:5900` (password `go2`) |
-| live DDS rates | `make monitor` |
-
-Native macOS windows instead of VNC:
-
-```bash
-scripts/setup.sh --all
-scripts/run-native.sh      # real MuJoCo window + real Tk remote
-```
+RViz needs the containerised sim: the native sim's loopback bus is unreachable
+from containers on Docker Desktop for macOS, so the native window and RViz are
+mutually exclusive. `make monitor` prints live DDS rates either way.
 
 ## What it publishes
 
