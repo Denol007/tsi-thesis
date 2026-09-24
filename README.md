@@ -112,6 +112,23 @@ Pose control measures ±20° roll, ±21° pitch, body height 0.23–0.38 m.
    runs on a dedicated `go2net` network; on the default bridge this stack
    discovered unrelated ROS 2 nodes elsewhere on the host.
 
+## Scripts
+
+| script | what it does |
+|---|---|
+| `setup.sh [--native\|--docker\|--all]` | fetch deps, patch the MJCF, assemble the IDL package, build images / venv |
+| `run-native.sh [sim\|rc\|both]` | **default** — MuJoCo viewer app + Python Tk remote, no browser |
+| `run-sim.sh [monitor\|stop]` | containerised sim + MJPEG viewer + web remote |
+| `run-gui.sh` | RViz2 + Tk remote as windows on one desktop, over VNC |
+| `stop.sh` | stop everything, native and containers |
+| `preflight.sh` | verify no images, captures, keys or robot identifiers are tracked |
+| `publish.sh [name] [--public]` | create the GitHub repo and push; runs preflight first |
+| `backup-robot.sh user@host` | image a **physical** Go2's eMMC over SSH |
+| `record-robot.sh user@host [secs]` | record a physical Go2's DDS bus and pull it back |
+
+`make` targets mirror these: `make run`, `make web`, `make monitor`,
+`make preflight`, `make publish`, `make backup ROBOT=...`, `make record ROBOT=...`.
+
 ## Layout
 
 ```
