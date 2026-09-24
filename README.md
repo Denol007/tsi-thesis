@@ -157,6 +157,19 @@ Pose control measures ±20° roll, ±21° pitch, body height 0.23–0.38 m.
 | `publish.sh [name] [--public]` | create the GitHub repo and push; runs preflight first |
 | `backup-robot.sh user@host` | image a **physical** Go2's eMMC over SSH |
 | `record-robot.sh user@host [secs]` | record a physical Go2's DDS bus and pull it back |
+| `archive-raw.sh <backup-dir> [out] [--plain] [--split 2G]` | package a backup for off-site storage — encrypted by default |
+| `restore-archive.sh <archive-dir> [out] [--verify-only]` | restore it, verifying against the original checksums |
+
+Archiving a robot backup deduplicates as it goes: `raw/mmcblk0.img.gz` and
+`raw/mmcblk0.part0..3.gz` are the same bytes (gzip members concatenate), so only
+the combined file is stored — 13 GB becomes 6.3 GB, and `tools/01` rebuilds the
+rest. The result is AES-256-CTR encrypted with PBKDF2 because the image is a
+byte-for-byte copy of a robot's filesystem: SSH keys, WiFi credentials, serials.
+Keep the generated `.passphrase.txt` off whatever cloud drive holds the parts.
+
+`restore-archive.sh --verify-only` checks the parts and that the passphrase
+decrypts, in seconds, without unpacking. Run it against the off-site copy
+occasionally — an archive you have never restored is a hope, not a backup.
 
 `make` targets mirror these: `make run`, `make web`, `make monitor`,
 `make preflight`, `make publish`, `make backup ROBOT=...`, `make record ROBOT=...`.
