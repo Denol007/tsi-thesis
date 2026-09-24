@@ -29,7 +29,7 @@ RUN pip install --no-cache-dir \
       flask
 
 # MuJoCo-LiDAR (CPU backend: mj_multiRay, no GPU needed)
-COPY vendor/MuJoCo-LiDAR-main /src/mujoco-lidar
+COPY vendor/MuJoCo-LiDAR /src/mujoco-lidar
 RUN pip install --no-cache-dir --no-deps /src/mujoco-lidar
 
 ENV MUJOCO_GL=osmesa

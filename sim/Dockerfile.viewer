@@ -1,0 +1,3 @@
+# Viewer image: the MJPEG renderer needs pillow for JPEG encoding.
+FROM go2-sim:latest
+RUN pip install --no-cache-dir pillow

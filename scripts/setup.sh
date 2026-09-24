@@ -47,10 +47,10 @@ python3 "$ROOT/idl/patches/install_idl.py" \
 if [ "$DOCKER" = 1 ]; then
   command -v docker >/dev/null || { echo "docker not found"; exit 1; }
   echo "[docker] building images (this takes a while the first time)"
-  docker build --platform linux/arm64 -t go2-sim:latest \
-    --build-arg X= -f "$ROOT/sim/Dockerfile" "$ROOT" 
-  docker build --platform linux/arm64 -t go2-sim:tk    "$ROOT/sim/rc"
-  docker build --platform linux/arm64 -t go2-rviz:gui  "$ROOT/sim/rviz"
+  docker build --platform linux/arm64 -t go2-sim:latest -f "$ROOT/sim/Dockerfile" "$ROOT"
+  docker build --platform linux/arm64 -t go2-sim:viewer -f "$ROOT/sim/Dockerfile.viewer" "$ROOT"
+  docker build --platform linux/arm64 -t go2-sim:tk     -f "$ROOT/sim/rc/Dockerfile" "$ROOT"
+  docker build --platform linux/arm64 -t go2-rviz:gui   "$ROOT/sim/rviz"
   docker network inspect go2net >/dev/null 2>&1 || docker network create go2net >/dev/null
   echo "[docker] done"
 fi

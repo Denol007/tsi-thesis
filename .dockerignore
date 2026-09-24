@@ -1,0 +1,15 @@
+# Only vendor/MuJoCo-LiDAR is COPYed into an image. Without this the build
+# context is ~290 MB (mujoco_menagerie alone is ~305 MB on disk) and every
+# build re-uploads it.
+vendor/*
+!vendor/MuJoCo-LiDAR
+
+pkg/
+native/
+sim/model/
+.git/
+docs/
+tools/
+*.log
+__pycache__/
+*.py[cod]
