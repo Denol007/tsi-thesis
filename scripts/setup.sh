@@ -18,22 +18,29 @@ for a in "$@"; do
 done
 mkdir -p "$V"
 
-fetch() {  # url dir name
-  local url="$1" dir="$2" name="$3"
-  if [ -d "$dir" ]; then echo "[skip] $name already present"; return; fi
+# Shallow + sparse clones, not tarballs. The mujoco_menagerie tarball is ~500 MB
+# and we need one ~5 MB directory from it; downloading the whole thing routinely
+# stalled. Progress is shown so a slow network does not look like a hang.
+clone() {  # repo dir name [sparse-subdir]
+  local repo="$1" dir="$2" name="$3" sub="${4:-}"
+  if [ -d "$dir" ]; then echo "[skip]  $name"; return; fi
   echo "[fetch] $name"
-  local tmp; tmp="$(mktemp -d)"
-  curl -fsSL --retry 3 -o "$tmp/a.tar.gz" "$url"
-  tar -xzf "$tmp/a.tar.gz" -C "$tmp"
-  mv "$tmp"/*/ "$dir"
-  rm -rf "$tmp"
+  if [ -n "$sub" ]; then
+    git clone --depth 1 --filter=blob:none --sparse "$repo" "$dir" \
+      || { echo "  clone failed: $repo"; return 1; }
+    git -C "$dir" sparse-checkout set "$sub" \
+      || { echo "  sparse-checkout failed"; return 1; }
+  else
+    git clone --depth 1 "$repo" "$dir" || { echo "  clone failed: $repo"; return 1; }
+  fi
+  echo "        -> $(du -sh "$dir" | cut -f1)"
 }
 
-fetch https://github.com/google-deepmind/mujoco_menagerie/archive/refs/heads/main.tar.gz \
-      "$V/mujoco_menagerie" "mujoco_menagerie (Go2 MJCF, Apache-2.0)"
-fetch https://github.com/TATP-233/MuJoCo-LiDAR/archive/refs/heads/main.tar.gz \
+clone https://github.com/google-deepmind/mujoco_menagerie.git \
+      "$V/mujoco_menagerie" "mujoco_menagerie (Go2 MJCF, Apache-2.0)" unitree_go2
+clone https://github.com/TATP-233/MuJoCo-LiDAR.git \
       "$V/MuJoCo-LiDAR" "MuJoCo-LiDAR"
-fetch https://github.com/unitreerobotics/unitree_sdk2_python/archive/refs/heads/master.tar.gz \
+clone https://github.com/unitreerobotics/unitree_sdk2_python.git \
       "$V/unitree_sdk2_python" "unitree_sdk2_python (DDS IDL)"
 
 echo "[model] patching Go2 MJCF"
