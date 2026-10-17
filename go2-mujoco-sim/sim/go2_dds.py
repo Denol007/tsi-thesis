@@ -8,6 +8,7 @@ from cyclonedds.pub import DataWriter
 from cyclonedds.sub import DataReader
 from cyclonedds.core import Qos, Policy
 from cyclonedds.util import duration
+from cyclonedds.internal import InvalidSample
 
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import (
     LowState_, LowCmd_, SportModeState_, IMUState_, MotorState_, MotorCmd_,
@@ -54,6 +55,16 @@ def writer(dp, name, typ, qos=None):
 
 def reader(dp, name, typ, qos=None):
     return DataReader(dp, Topic(dp, name, typ), qos=qos or BEST_EFFORT)
+
+
+def take(rd, n=10):
+    """reader.take() without the InvalidSample entries.
+
+    When a remote writer goes away (an RPC client or the remote exits), take()
+    hands back an InvalidSample carrying only the instance state -- no fields.
+    Reading .header off one is an AttributeError that kills the main loop.
+    """
+    return [s for s in rd.take(N=n) if not isinstance(s, InvalidSample)]
 
 
 def zero_motor_state():

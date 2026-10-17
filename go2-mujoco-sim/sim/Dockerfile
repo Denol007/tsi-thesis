@@ -26,6 +26,7 @@ RUN pip install --no-cache-dir \
       "numpy>=1.24,<2" scipy \
       mujoco \
       cyclonedds==0.10.2 \
+      pillow \
       flask
 
 # MuJoCo-LiDAR (CPU backend: mj_multiRay, no GPU needed)

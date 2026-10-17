@@ -14,7 +14,11 @@ export PYTHONPATH="$ROOT/sim:$ROOT/pkg"
 export CYCLONEDDS_HOME="$N/cyclonedds"
 export DYLD_LIBRARY_PATH="$N/cyclonedds/lib:${DYLD_LIBRARY_PATH:-}"
 export CYCLONEDDS_URI="file://$ROOT/sim/native/cyclonedds-native.xml"
-export MUJOCO_GL=glfw
+# The front camera renders offscreen from the physics thread, which under mjpython
+# is NOT the main thread. A GLFW context there kills the process ('NSWindow
+# should only be instantiated on the main thread'); CGL works on any thread.
+# The viewer window does not use this setting.
+export MUJOCO_GL=cgl
 case "${1:-both}" in
   sim)       exec "$N/venv/bin/mjpython" "$ROOT/sim/native/go2_sim_native.py" "${@:2}" ;;
   rc)        exec "$N/venv/bin/python"   "$ROOT/sim/native/rc_tk.py" ;;

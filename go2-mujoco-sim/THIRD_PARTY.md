@@ -9,6 +9,7 @@ upstream licence travels with the code.
 | MuJoCo | google-deepmind/mujoco (PyPI) | Apache-2.0 | physics and the native viewer |
 | MuJoCo-LiDAR | TATP-233/MuJoCo-LiDAR | see upstream | ray-cast LiDAR (`mj_multiRay` CPU backend) |
 | unitree_sdk2_python | unitreerobotics/unitree_sdk2_python | BSD-3-Clause | Unitree DDS message IDL |
+| Google Scanned Objects (12 models) | kevinzakka/mujoco_scanned_objects | meshes/textures CC-BY 4.0 (Google), MJCF MIT | textured household objects in the apartment |
 | Eclipse Cyclone DDS | eclipse-cyclonedds/cyclonedds | EPL-2.0 / EDL-1.0 | DDS transport |
 | ROS 2 Humble / RViz2 | ros2 | Apache-2.0 | visualisation container |
 

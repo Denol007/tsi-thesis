@@ -1,4 +1,4 @@
-.PHONY: setup setup-native sim gui native all run web monitor stop clean preflight publish backup record telemetry
+.PHONY: setup setup-native sim gui native all run web monitor stop clean preflight publish backup record telemetry test
 
 setup:         ## fetch deps + build docker images
 	@scripts/setup.sh
@@ -21,6 +21,8 @@ record:        ## record a physical robot's DDS bus (ROBOT=user@host SECS=45)
 	@scripts/record-robot.sh $(ROBOT) $(or $(SECS),45)
 telemetry:     ## telemetry window only
 	@scripts/run-native.sh telemetry
+test:          ## end-to-end tests: headless sim + Unitree SDK clients over DDS
+	@scripts/test.sh
 monitor:       ## live DDS rates
 	@scripts/run-sim.sh monitor
 preflight:     ## check nothing private is tracked before publishing

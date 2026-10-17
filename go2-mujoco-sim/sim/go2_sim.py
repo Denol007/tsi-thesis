@@ -8,27 +8,25 @@ recorded-capture tooling and go2_ros2_sdk all see a plausible robot:
   rt/sportmodestate    500 Hz   pose, velocity, gait/mode
   rt/lowcmd            (in)     torque/PD commands -> applied to the model
   rt/wirelesscontroller(in)     RC sticks/buttons -> gait controller
+  rt/api/sport/*       (rpc)    SportClient: Move, StandUp, Euler, ... (sport_api.py)
+  rt/api/videohub/*    (rpc)    VideoClient.GetImageSample: front camera JPEG (video_api.py)
   rt/utlidar/imu       200 Hz   sensor_msgs/Imu
   rt/utlidar/cloud      15 Hz   sensor_msgs/PointCloud2 from MuJoCo-LiDAR
-  rt/utlidar/robot_pose 20 Hz
-  rt/utlidar/robot_odom 50 Hz
+  rt/tf                 50 Hz   odom -> base_link -> utlidar_lidar
 
 The built-in controller exists because the real sport_mode binary cannot run
 here (it needs the motor serial bus), so without it the RC emulator would have
 nothing to drive.
 """
-import os, sys, time, math, argparse, threading
+import os, sys, time, math, argparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 import mujoco
 
 import behaviors as BEH
-from go2_dds import (participant, writer, reader, U2M, M2U, FOOT_GEOMS, KEYS,
-                     zero_motor_state, zero_bms, quat_to_rpy, make_pointcloud, empty_path,
-                     BEST_EFFORT, RELIABLE,
-                     LowState_, LowCmd_, SportModeState_, IMUState_, MotorCmd_,
-                     WirelessController_, TimeSpec_, Imu_, Header_, Time_,
-                     Quaternion_, Vector3_, PointCloud2_, TFMessage_, tf_msg)
+from go2_dds import (U2M, FOOT_GEOMS, KEYS,
+                     zero_motor_state, zero_bms, quat_to_rpy, empty_path,
+                     LowState_, SportModeState_, IMUState_, TimeSpec_)
 
 STAND_Q = np.array([0.0, 0.9, -1.8] * 4)          # unitree order, nominal stand
 LIE_Q   = np.array([0.0, 1.28, -2.80] * 4)        # matches the real capture pose
@@ -73,7 +71,8 @@ class Gait:
       3. Feedback: Raibert foot placement on the velocity error, plus per-leg
          height trim from roll/pitch error and a body-height term.
 
-    Measured on this model: stable indefinitely at +-0.9 m/s, roll sigma ~1.5 deg,
+    Measured on this model: stable indefinitely at +-0.9 m/s commanded (~0.65 m/s
+    actual -- the stride saturates at max_speed), roll sigma ~1.5 deg,
     pitch sigma ~1.0 deg, height held within 1 cm.
 
     Still not Unitree's controller, and no claim to match it. A trained RL policy
@@ -90,6 +89,9 @@ class Gait:
     K_H     = 0.6       # body height regulation
     # open-loop response of this controller: actual = 0.72*cmd - 0.10 m/s
     GAIN, BIAS = 0.72, 0.139
+    # uncompensated, turning in place delivered ~47% of the commanded yaw rate
+    # (0.4 / 0.8 / 1.5 rad/s -> 52 / 47 / 45 %); with this gain 88-91 %
+    YAW_GAIN = 0.47
 
     def __init__(self):
         self.phase = 0.0
@@ -98,10 +100,22 @@ class Gait:
         self.state = {"v": (0.0, 0.0), "rpy": (0.0, 0.0, 0.0), "h": H_NOMINAL}
         self.max_speed = 1.0
         self.pose_h = 0.0
+        self.pose_rpy = None        # SportClient Euler(); overrides the sticks in pose mode
 
     def set_gait(self, name):
         f, lift, h, vmax = BEH.GAIT_PARAMS[name]
         self.FREQ, self.H_LIFT, self.H_STAND, self.max_speed = f, lift, h, vmax
+
+    def stand_phase(self):
+        """A gait phase with all four feet in stance.
+
+        Stance is [sw, 1) for one diagonal pair and shifted by 0.5 for the other,
+        so both are down only inside [sw, 0.5) -- this is its middle. The former
+        1 - DUTY/2 (= 0.7) was mid-stance for one pair only and held the other
+        mid-swing: every stand stood on three legs, FL 14 cm up, 14 deg roll.
+        """
+        sw = 1.0 - self.DUTY
+        return sw + (0.5 - sw) / 2.0
 
     def step(self, dt, cmd, mode, state=None):
         self.mode = mode
@@ -111,7 +125,7 @@ class Gait:
         if mode == "walk":
             self.phase = (self.phase + dt * self.FREQ) % 1.0
         else:
-            self.phase = 1.0 - self.DUTY / 2.0
+            self.phase = self.stand_phase()
         return self.target()
 
     def _legs(self, vdes, phase):
@@ -152,9 +166,12 @@ class Gait:
             return BEH.POSES["lie"].copy(), 40.0, 2.0
         if self.mode == "pose":
             # SportClient Euler() + BodyHeight(): feet stay planted, body moves
-            roll  = self.cmd[1] * 0.35          # lx  -> roll   (+-20 deg)
-            pitch = self.cmd[0] * 0.35          # ly  -> pitch  (+-20 deg)
-            yaw   = self.cmd[2] * 0.40          # rx  -> yaw    (+-23 deg)
+            if self.pose_rpy is not None:
+                roll, pitch, yaw = self.pose_rpy
+            else:
+                roll  = self.cmd[1] * 0.35      # lx  -> roll   (+-20 deg)
+                pitch = self.cmd[0] * 0.35      # ly  -> pitch  (+-20 deg)
+                yaw   = self.cmd[2] * 0.40      # rx  -> yaw    (+-23 deg)
             h     = 0.30 + self.pose_h * 0.07   # ry  -> height 0.23..0.37
             return BEH.pose_control(roll=roll, pitch=pitch, yaw=yaw,
                                     height=h), 110.0, 2.5
@@ -162,12 +179,16 @@ class Gait:
             vmax = self.max_speed
             vx = max(-vmax, min(vmax, self.cmd[0]/self.GAIN + self.BIAS))
             vy = self.cmd[1]/self.GAIN
-            return self._legs((vx, vy, self.cmd[2]), self.phase), self.KP, self.KD
-        return self._legs((0.0, 0.0, 0.0), 1.0 - self.DUTY/2.0), self.KP, self.KD
+            wz = self.cmd[2]/self.YAW_GAIN
+            return self._legs((vx, vy, wz), self.phase), self.KP, self.KD
+        return self._legs((0.0, 0.0, 0.0), self.stand_phase()), self.KP, self.KD
 
 
 class Go2Sim:
-    def __init__(self, scene, realtime=True, lidar_backend="cpu", lidar_hz=15.0):
+    RC_DEADBAND = 0.05      # a stick past this takes control back from the API
+
+    def __init__(self, scene, realtime=True, lidar_backend="cpu", lidar_hz=15.0,
+                 move_timeout=1.0):
         self.model = mujoco.MjModel.from_xml_path(scene)
         self.data = mujoco.MjData(self.model)
         self.realtime = realtime
@@ -202,6 +223,21 @@ class Go2Sim:
         self.ext_cmd = None            # latest rt/lowcmd
         self.ext_cmd_t = 0.0
         self.tick = 0
+
+        # SportClient.Move: body velocity in m/s and rad/s, held for
+        # move_timeout seconds of sim time after the last call. How long the
+        # real Go2 keeps going without a fresh Move is not documented -- measure
+        # it on the robot and set this to match.
+        self.move_timeout = move_timeout
+        self.api_vel = None            # np.array([vx, vy, vyaw]) or None
+        self.api_vel_until = 0.0
+        # Standing up here is a PD snap that reaches height in ~0.1 s, not the
+        # real robot's ~1.5 s routine. Walking off before the body settles
+        # flips the robot (measured: Move at 0.1 s rolls it 175 deg, at 0.5 s
+        # it is fine), so Move is ignored until then.
+        self.settle_until = 0.0
+        self.joystick = True           # SportClient.SwitchJoystick
+        self.speed_level = 0           # SportClient.SpeedLevel: -1 slow, 0 normal, 1 fast
 
         self.lidar = None
         self.lidar_hz = lidar_hz
@@ -279,7 +315,7 @@ class Go2Sim:
             tau_m[U2M] = tau_u
         else:
             self.gait.pose_h = self.rc["ry"]
-            q_des_u, kp, kd = self.gait.step(self.dt, self._stick_cmd(), self.mode,
+            q_des_u, kp, kd = self.gait.step(self.dt, self._vel_cmd(), self.mode,
                                              self.body_state())
             q_des_m = np.zeros(12); q_des_m[U2M] = q_des_u
             tau_m = kp*(q_des_m - q_m) + kd*(0.0 - dq_m)
@@ -295,11 +331,54 @@ class Go2Sim:
         return {"v": (cy*vw[0] + sy*vw[1], -sy*vw[0] + cy*vw[1]),   # world -> body
                 "rpy": (r, p, y), "h": float(self.data.qpos[2])}
 
-    def _stick_cmd(self):
+    def _vel_cmd(self):
+        """Body velocity command: the API's Move while it is live, else the sticks.
+
+        Gait treats cmd as the desired velocity in m/s (rad/s for yaw), so a full
+        stick is 1 m/s and Move's units pass straight through.
+        """
+        if self.api_vel is not None:
+            if self.data.time <= self.api_vel_until:
+                return self.api_vel
+            # Move went quiet: stop walking and hold a balanced stand
+            self.api_vel = None
+            if self.mode == "walk":
+                self.mode = "stand"
+                self.behavior = "BalanceStand"
         return np.array([self.rc["ly"], -self.rc["lx"], -self.rc["rx"]])
 
+    def api_move(self, vx, vy, vyaw):
+        """SportClient.Move. Ignored unless the robot is up -- it cannot walk
+        out of damp or a lie-down, and starting to would be a surprise."""
+        if self.anim is not None or self.mode not in ("stand", "pose", "walk"):
+            return False
+        if self.data.time < self.settle_until:
+            return False
+        self.api_vel = np.array([vx, vy, vyaw], dtype=float)
+        self.api_vel_until = self.data.time + self.move_timeout
+        self.gait.pose_rpy = None
+        if self.mode != "walk":
+            self.mode = "walk"
+            self.behavior = "Move"
+        return True
+
+    def api_stop(self):
+        self.api_vel = None
+        self.trigger("StopMove", "mode")
+
+    def on_lowcmd(self, s):
+        self.ext_cmd = s
+        self.ext_cmd_t = time.time()
+
     def on_rc(self, w):
+        if not self.joystick:
+            return
         self.rc = {"lx": w.lx, "ly": w.ly, "rx": w.rx, "ry": w.ry, "keys": w.keys}
+        # The remote publishes at 50 Hz even when idle, so only a stick actually
+        # being pushed takes control back from the API.
+        if max(abs(w.lx), abs(w.ly), abs(w.rx), abs(w.ry)) > self.RC_DEADBAND:
+            self.api_vel = None
+            self.gait.pose_rpy = None
         k = int(w.keys)
         newly = k & ~self.prev_keys          # edge-triggered: act on press, not hold
         self.prev_keys = k
@@ -318,12 +397,16 @@ class Go2Sim:
 
     def trigger(self, name, kind):
         self.behavior = name
+        self.api_vel = None
+        self.gait.pose_rpy = None
         if kind == "anim":
             fn, dur = BEH.ANIMS[name]
             self.anim = (fn, dur)
             self.anim_t = 0.0
             return
         self.anim = None
+        if self.mode in ("damp", "lie") and name in ("StandUp", "StopMove", "BalanceStand", "Pose"):
+            self.settle_until = self.data.time + 1.0
         if name == "Damp":
             self.mode = "damp"
         elif name == "StandDown":
@@ -337,6 +420,24 @@ class Go2Sim:
             self.mode = "walk"
 
     # ---------------------------------------------------------------- messages
+    # SportModeState.mode codes from Unitree's sport-service documentation:
+    # 0 idle, 1 balanceStand, 2 pose, 3 locomotion, 5 lieDown, 6 jointLock,
+    # 7 damping, 8 recoveryStand, 10 sit, 11 frontFlip, 12 frontJump,
+    # 13 frontPounce. Not yet checked against a real capture -- run
+    # tools/analyze_full.py on one and compare before trusting the exact values.
+    MODE_CODES = {"damp": 7, "lie": 5, "stand": 1, "pose": 1, "walk": 3}
+    ANIM_CODES = {"RecoveryStand": 8, "Sit": 10, "FrontJump": 12, "FrontPounce": 13}
+
+    def sport_mode(self):
+        """(SportModeState.mode, progress). progress is the running animation's
+        fraction done, which is what lets a client wait for one to finish."""
+        if self.anim is not None:
+            fn, dur = self.anim
+            return self.ANIM_CODES.get(self.behavior, 1), float(min(1.0, self.anim_t/dur))
+        if self.mode == "pose" and self.behavior == "Pose":
+            return 2, 0.0
+        return self.MODE_CODES.get(self.mode, 0), 0.0
+
     def low_state(self):
         q_m  = self.data.qpos[self.qadr]
         dq_m = self.data.qvel[self.vadr]
@@ -376,10 +477,10 @@ class Go2Sim:
                         accelerometer=[float(v) for v in acc],
                         rpy=[float(r), float(p), float(y)], temperature=42)
         t = self.data.time
-        mode = {"damp": 0, "lie": 5, "stand": 1, "walk": 3}.get(self.mode, 1)
+        mode, progress = self.sport_mode()
         return SportModeState_(
             stamp=TimeSpec_(sec=int(t), nanosec=int((t % 1)*1e9)), error_code=0,
-            imu_state=imu, mode=mode, progress=0.0,
+            imu_state=imu, mode=mode, progress=progress,
             gait_type=(1 if self.mode == "walk" else 0),
             foot_raise_height=0.09,
             position=[float(v) for v in pos], body_height=float(pos[2]),
@@ -389,99 +490,39 @@ class Go2Sim:
             path_point=empty_path())
 
 
+def add_sim_args(ap):
+    ap.add_argument("--lidar-hz", type=float, default=15.0)
+    ap.add_argument("--rate", type=float, default=500.0, help="lowstate publish Hz")
+    ap.add_argument("--move-timeout", type=float, default=1.0,
+                    help="seconds a SportClient.Move keeps the robot walking")
+    ap.add_argument("--camera-size", default="1280x720",
+                    help="front camera frame, WxH (VideoClient.GetImageSample)")
+
+
+def camera_size(a):
+    w, h = a.camera_size.lower().split("x")
+    return int(w), int(h)
+
+
 def main():
+    from bridge import SimBridge
     ap = argparse.ArgumentParser()
     ap.add_argument("--scene", default="/opt/go2/sim/model/go2_scene.xml")
     ap.add_argument("--lidar", default="cpu", choices=["cpu","taichi","none"])
-    ap.add_argument("--lidar-hz", type=float, default=15.0)
-    ap.add_argument("--rate", type=float, default=500.0, help="lowstate publish Hz")
     ap.add_argument("--duration", type=float, default=0.0)
+    add_sim_args(ap)
     a = ap.parse_args()
 
-    sim = Go2Sim(a.scene, lidar_backend=a.lidar, lidar_hz=a.lidar_hz)
-    dp = participant()
-    w_low   = writer(dp, "rt/lowstate", LowState_)
-    w_sport = writer(dp, "rt/sportmodestate", SportModeState_)
-    w_imu   = writer(dp, "rt/utlidar/imu", Imu_)
-    w_cloud = writer(dp, "rt/utlidar/cloud", PointCloud2_)
-    # RViz's tf2 listener subscribes RELIABLE; a best-effort writer is
-    # QoS-incompatible and it silently receives nothing.
-    w_tf    = writer(dp, "rt/tf", TFMessage_, qos=RELIABLE)
-    r_cmd   = reader(dp, "rt/lowcmd", LowCmd_)
-    r_rc    = reader(dp, "rt/wirelesscontroller", WirelessController_, qos=RELIABLE)
+    sim = Go2Sim(a.scene, lidar_backend=a.lidar, lidar_hz=a.lidar_hz,
+                 move_timeout=a.move_timeout)
+    bridge = SimBridge(sim, rate=a.rate, lidar_hz=a.lidar_hz, camera_size=camera_size(a))
 
     print(f"[sim] dt={sim.dt}  publishing rt/lowstate at {a.rate} Hz", flush=True)
     t0 = time.time()
-    next_pub = 0.0
-    next_lidar = 0.0
-    next_imu = 0.0
-    next_tf = 0.0
-    pub_dt = 1.0/a.rate
-    n_low = n_cloud = 0
     last_report = t0
-
     while True:
-        mujoco.mj_step(sim.model, sim.data)
-        sim.tick += 1
-
-        for s in r_rc.take(N=10):
-            sim.on_rc(s)
-        for s in r_cmd.take(N=10):
-            sim.ext_cmd = s; sim.ext_cmd_t = time.time()
-
-        sim.apply_control()
+        bridge.step()
         st = sim.data.time
-
-        if st >= next_pub:
-            next_pub = st + pub_dt
-            w_low.write(sim.low_state())
-            w_sport.write(sim.sport_state())
-            n_low += 1
-
-        if st >= next_tf:
-            next_tf = st + 1/50.0
-            qb = sim.data.qpos[3:7]
-            w_tf.write(tf_msg(int(st), int((st % 1)*1e9), [
-                ("odom", "base_link", sim.data.qpos[0:3], qb),
-                ("base_link", "utlidar_lidar", (0.19, 0.0, 0.06), (1.0, 0.0, 0.0, 0.0)),
-                ("base_link", "utlidar_imu",   (0.19, 0.0, 0.06), (1.0, 0.0, 0.0, 0.0)),
-            ]))
-
-        if st >= next_imu:
-            next_imu = st + 1/200.0
-            quat = sim.s("imu_quat"); g = sim.s("imu_gyro"); acc = sim.s("imu_acc")
-            w_imu.write(Imu_(
-                header=Header_(stamp=Time_(sec=int(st), nanosec=int((st%1)*1e9)),
-                               frame_id="utlidar_imu"),
-                orientation=Quaternion_(x=float(quat[1]), y=float(quat[2]),
-                                        z=float(quat[3]), w=float(quat[0])),
-                orientation_covariance=[0.0]*9,
-                angular_velocity=Vector3_(x=float(g[0]), y=float(g[1]), z=float(g[2])),
-                angular_velocity_covariance=[0.0]*9,
-                linear_acceleration=Vector3_(x=float(acc[0]), y=float(acc[1]), z=float(acc[2])),
-                linear_acceleration_covariance=[0.0]*9))
-
-        if sim.lidar is not None and st >= next_lidar:
-            next_lidar = st + 1.0/a.lidar_hz
-            try:
-                sim.lidar.trace_rays(sim.data, sim.rays_theta, sim.rays_phi)
-                pts = np.asarray(sim.lidar.get_hit_points(), dtype=np.float32)
-                if pts.ndim == 2 and pts.shape[0] == 3:
-                    pts = pts.T
-                # mj_multiRay returns -1 for "no hit", so filter on distance,
-                # not on the point's norm.
-                dist = np.asarray(sim.lidar.get_distances()).ravel()
-                good = np.isfinite(pts).all(1) & (dist > 0.15) & (dist < 29.9)
-                pts = pts[good]
-                # world frame -> sensor frame, which is what utlidar_lidar means
-                R = sim.lidar.sensor_rotation
-                o = sim.lidar.sensor_position
-                pts = ((pts - o) @ R).astype(np.float32)
-                w_cloud.write(make_pointcloud(pts, "utlidar_lidar",
-                                              int(st), int((st % 1)*1e9)))
-                n_cloud += 1
-            except Exception as e:
-                print(f"[sim] lidar error: {e}", flush=True); sim.lidar = None
 
         if sim.realtime:
             lag = st - (time.time() - t0)
@@ -490,10 +531,7 @@ def main():
 
         now = time.time()
         if now - last_report >= 5.0:
-            wall = now - t0
-            print(f"[sim] t={st:7.1f}s  rtf={st/wall:4.2f}  mode={sim.mode:5s}  "
-                  f"lowstate={n_low/wall:6.1f} Hz  cloud={n_cloud/wall:5.1f} Hz  "
-                  f"z={sim.data.qpos[2]:.3f}m", flush=True)
+            print(bridge.status(now - t0), flush=True)
             last_report = now
         if a.duration and (now - t0) > a.duration:
             break

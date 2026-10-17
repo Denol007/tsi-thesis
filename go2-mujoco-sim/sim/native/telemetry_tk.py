@@ -21,7 +21,8 @@ BG, PANEL, TXT, ACC, DIM = "#14161a", "#1b1e23", "#d8dce2", "#5bc0f8", "#6b7480"
 OK, WARN, BAD = "#8fe3a0", "#e8c46a", "#e8776a"
 JOINTS = ["FR_hip", "FR_thigh", "FR_calf", "FL_hip", "FL_thigh", "FL_calf",
           "RR_hip", "RR_thigh", "RR_calf", "RL_hip", "RL_thigh", "RL_calf"]
-MODES = {0: "damp", 1: "stand", 3: "walk", 5: "prone"}
+MODES = {0: "idle", 1: "stand", 2: "pose", 3: "walk", 5: "prone", 6: "locked",
+         7: "damp", 8: "recovery", 10: "sit", 12: "jump", 13: "pounce"}
 
 
 class Bus:

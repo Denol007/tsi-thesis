@@ -1,0 +1,23 @@
+<!-- Robot-side additions shared by every scene: the IMU and foot-contact
+     sensors the DDS bridge reads, and the standing keyframe the sim starts from.
+     Scenes put the robot at the origin; build the world around it. -->
+<mujoco>
+  <sensor>
+    <!-- body IMU, matching LowState.imu_state -->
+    <framequat      name="imu_quat"  objtype="site" objname="imu"/>
+    <gyro           name="imu_gyro"  site="imu"/>
+    <accelerometer  name="imu_acc"   site="imu"/>
+    <framepos       name="body_pos"  objtype="site" objname="imu"/>
+    <framelinvel    name="body_vel"  objtype="site" objname="imu"/>
+    <!-- foot contact -> LowState.foot_force -->
+    <touch name="FR_touch" site="FR_foot_site"/>
+    <touch name="FL_touch" site="FL_foot_site"/>
+    <touch name="RR_touch" site="RR_foot_site"/>
+    <touch name="RL_touch" site="RL_foot_site"/>
+  </sensor>
+
+  <keyframe>
+    <key name="stand" qpos="0 0 0.32 1 0 0 0  0 0.9 -1.8  0 0.9 -1.8  0 0.9 -1.8  0 0.9 -1.8"
+         ctrl="0 0 0 0 0 0 0 0 0 0 0 0"/>
+  </keyframe>
+</mujoco>

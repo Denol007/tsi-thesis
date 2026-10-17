@@ -22,6 +22,17 @@ if 'name="lidar"' not in s:
         '<site name="imu" pos="-0.02557 0 0.04232"/>\n'
         '      <site name="lidar" pos="0.19 0 0.06" size="0.01" rgba="1 0 0 0.6"/>')
 
+# Front camera, served as VideoClient.GetImageSample. The head's front surface
+# is at x = 0.327 m in the base frame (ray-cast against the visual meshes), so
+# the camera sits just ahead of it. xyaxes points the image's x to the robot's
+# right and y up, so the camera looks along +x. FOV is a starting value --
+# calibrate it against a frame from the real robot.
+if 'name="front_camera"' not in s:
+    s = s.replace(
+        '<site name="lidar"',
+        '<camera name="front_camera" pos="0.34 0 0.0" xyaxes="0 -1 0 0 0 1" fovy="58"/>\n'
+        '      <site name="lidar"', 1)
+
 n = 0
 def foot(m):
     global n
@@ -34,6 +45,7 @@ if "_foot_site" not in s:
 
 p.write_text(s)
 
-scene = Path(__file__).resolve().parents[2] / "sim" / "go2_scene.xml"
-shutil.copy(scene, dst / "go2_scene.xml")
-print(f"[model] patched -> {dst}  (lidar site{', %d foot sites' % n if n else ''})")
+sim = Path(__file__).resolve().parents[2] / "sim"
+for f in ("go2_scene.xml", "go2_sensors.xml"):
+    shutil.copy(sim / f, dst / f)
+print(f"[model] patched -> {dst}  (lidar site, front camera{', %d foot sites' % n if n else ''})")

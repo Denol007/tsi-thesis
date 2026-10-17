@@ -21,14 +21,19 @@ mkdir -p "$V"
 # Shallow + sparse clones, not tarballs. The mujoco_menagerie tarball is ~500 MB
 # and we need one ~5 MB directory from it; downloading the whole thing routinely
 # stalled. Progress is shown so a slow network does not look like a hang.
-clone() {  # repo dir name [sparse-subdir]
+clone() {  # repo dir name [sparse-subdirs, space separated]
   local repo="$1" dir="$2" name="$3" sub="${4:-}"
-  if [ -d "$dir" ]; then echo "[skip]  $name"; return; fi
+  if [ -d "$dir" ]; then
+    echo "[skip]  $name"
+    # the wanted subset can grow (e.g. a new object in the apartment)
+    [ -n "$sub" ] && git -C "$dir" sparse-checkout set $sub
+    return 0
+  fi
   echo "[fetch] $name"
   if [ -n "$sub" ]; then
     git clone --depth 1 --filter=blob:none --sparse "$repo" "$dir" \
       || { echo "  clone failed: $repo"; return 1; }
-    git -C "$dir" sparse-checkout set "$sub" \
+    git -C "$dir" sparse-checkout set $sub \
       || { echo "  sparse-checkout failed"; return 1; }
   else
     git clone --depth 1 "$repo" "$dir" || { echo "  clone failed: $repo"; return 1; }
@@ -42,10 +47,17 @@ clone https://github.com/TATP-233/MuJoCo-LiDAR.git \
       "$V/MuJoCo-LiDAR" "MuJoCo-LiDAR"
 clone https://github.com/unitreerobotics/unitree_sdk2_python.git \
       "$V/unitree_sdk2_python" "unitree_sdk2_python (DDS IDL)"
+# only the dozen household objects the apartment uses (~45 MB of ~1 GB)
+clone https://github.com/kevinzakka/mujoco_scanned_objects.git \
+      "$V/mujoco_scanned_objects" "Google Scanned Objects (CC-BY 4.0)" \
+      "$(python3 "$ROOT/sim/world/build_apartment.py" --gso)"
 
 echo "[model] patching Go2 MJCF"
 python3 "$ROOT/idl/patches/patch_model.py" \
         "$V/mujoco_menagerie/unitree_go2" "$ROOT/sim/model"
+
+echo "[world] building the apartment"
+python3 "$ROOT/sim/world/build_apartment.py" "$V/mujoco_scanned_objects" "$ROOT/sim/model"
 
 echo "[idl] assembling message package"
 python3 "$ROOT/idl/patches/install_idl.py" \
@@ -80,7 +92,7 @@ if [ "$NATIVE" = 1 ]; then
   [ -d "$N/venv" ] || python3 -m venv "$N/venv"
   CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q --upgrade pip
   CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q \
-    "numpy>=1.24,<2" scipy mujoco cyclonedds==0.10.2
+    "numpy>=1.24,<2" scipy mujoco cyclonedds==0.10.2 pillow pytest
   "$N/venv/bin/pip" install -q --no-deps "$V/MuJoCo-LiDAR"
   CYCLONEDDS_HOME="$N/cyclonedds" DYLD_LIBRARY_PATH="$N/cyclonedds/lib" \
     "$N/venv/bin/python" -c "import mujoco,cyclonedds,mujoco_lidar,tkinter;print('[native] ok')"
