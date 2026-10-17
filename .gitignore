@@ -1,0 +1,13 @@
+# the simulator's own .git from before it moved into this repo (kept, not tracked)
+/.git-backup/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# scratch
+*.log
+.DS_Store
