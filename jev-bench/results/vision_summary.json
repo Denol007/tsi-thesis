@@ -1,0 +1,129 @@
+{
+  "A": {
+    "frames": 240,
+    "model": "jev-1.14.0",
+    "positives": 237,
+    "negatives": 2534,
+    "auroc": 0.9908751527745863,
+    "ece": 0.0720064958498737,
+    "recall@0.5": 0.8354430379746836,
+    "precision@0.5": 0.9339622641509434,
+    "false_positive_rate@0.5": 0.0055248618784530384,
+    "recall_by_size": {
+      "large (20k+ px)": 0.9666666666666667,
+      "medium (3k-20k px)": 0.8160919540229885,
+      "small (600-3k px)": 0.8166666666666667
+    },
+    "auroc_by_object": {
+      "sneakers": 1.0,
+      "red_boot": 0.9998244690187819,
+      "backpack": 0.9863150867823764,
+      "teddy_bear": 1.0,
+      "mug": 0.972972972972973,
+      "laptop": 0.9837935174069627,
+      "alarm_clock": 0.9993678887484198,
+      "toy_dino": 0.9955673758865248,
+      "dog_bowl": 0.9991189427312775,
+      "towel": 1.0,
+      "basket": 0.9997607655502392,
+      "plant_pot": 1.0
+    },
+    "room_accuracy": 0.49166666666666664,
+    "input_tokens_mean": 3034.125,
+    "ms_p50_concurrent": 544.2,
+    "boxes": 211,
+    "iou_mean": 0.6247609793282487,
+    "iou>=0.5": 0.7393364928909952,
+    "iou_by_size": {
+      "large (20k+ px)": 0.8991939000253595,
+      "medium (3k-20k px)": 0.718320656953223,
+      "small (600-3k px)": 0.4505835370486095
+    },
+    "box_conf_iou_corr": 0.5258766937702983
+  },
+  "B": {
+    "frames": 80,
+    "model": "jev-1.14.0",
+    "positives": 77,
+    "negatives": 846,
+    "auroc": 0.9824690675754506,
+    "ece": 0.07635969664138678,
+    "recall@0.5": 0.7272727272727273,
+    "precision@0.5": 0.8615384615384616,
+    "false_positive_rate@0.5": 0.010638297872340425,
+    "recall_by_size": {
+      "large (20k+ px)": 1.0,
+      "medium (3k-20k px)": 0.7777777777777778,
+      "small (600-3k px)": 0.6153846153846154
+    },
+    "auroc_by_object": {
+      "sneakers": 1.0,
+      "red_boot": 0.9968701095461658,
+      "backpack": 0.9825396825396825,
+      "teddy_bear": 1.0,
+      "mug": 0.9451871657754011,
+      "laptop": 1.0,
+      "alarm_clock": 1.0,
+      "toy_dino": 1.0,
+      "dog_bowl": 1.0,
+      "towel": 0.9883333333333333,
+      "basket": 0.9649122807017544,
+      "plant_pot": 0.8855633802816901
+    },
+    "room_accuracy": 0.4875,
+    "input_tokens_mean": 1240.2875,
+    "ms_p50_concurrent": 332.55,
+    "boxes": 69,
+    "iou_mean": 0.5556079114985429,
+    "iou>=0.5": 0.5797101449275363,
+    "iou_by_size": {
+      "large (20k+ px)": 0.8156055938915127,
+      "medium (3k-20k px)": 0.6961219063888919,
+      "small (600-3k px)": 0.34096751251912055
+    },
+    "box_conf_iou_corr": 0.4949725511062724
+  },
+  "C": {
+    "frames": 80,
+    "model": "jev-1.13.0",
+    "positives": 77,
+    "negatives": 846,
+    "auroc": 0.9845798409628197,
+    "ece": 0.022925243770314213,
+    "recall@0.5": 0.7662337662337663,
+    "precision@0.5": 0.8194444444444444,
+    "false_positive_rate@0.5": 0.015366430260047281,
+    "recall_by_size": {
+      "large (20k+ px)": 1.0,
+      "medium (3k-20k px)": 0.7037037037037037,
+      "small (600-3k px)": 0.7435897435897436
+    },
+    "auroc_by_object": {
+      "sneakers": 1.0,
+      "red_boot": 0.985133020344288,
+      "backpack": 0.9968253968253968,
+      "teddy_bear": 1.0,
+      "mug": 0.9324866310160428,
+      "laptop": 1.0,
+      "alarm_clock": 1.0,
+      "toy_dino": 0.9777777777777777,
+      "dog_bowl": 1.0,
+      "towel": 1.0,
+      "basket": 0.9912280701754386,
+      "plant_pot": 0.977112676056338
+    },
+    "room_accuracy": 0.5,
+    "input_tokens_mean": 3021.125,
+    "ms_p50_concurrent": 434.5
+  },
+  "latency_sequential_ms": {
+    "1280x720": {
+      "p50": 383.6,
+      "p95": 526.795
+    },
+    "640x360": {
+      "p50": 338.29999999999995,
+      "p95": 454.94
+    }
+  }
+}
