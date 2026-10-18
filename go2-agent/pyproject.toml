@@ -1,0 +1,19 @@
+[project]
+name = "go2agent"
+version = "0.1.0"
+description = "L1 MCP server (and L2 safety) for agentic mission execution on a Unitree Go2"
+requires-python = ">=3.10"
+
+[project.scripts]
+go2-mcp = "go2agent.server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["go2agent*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

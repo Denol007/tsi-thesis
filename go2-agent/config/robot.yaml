@@ -1,0 +1,5 @@
+# The physical Go2 EDU. Set the interface wired to the robot (ip link / ifconfig)
+# and a waypoints file recorded on site in the same format as the sim's.
+interface: eth0
+domain: 0
+waypoints: robot.waypoints.json

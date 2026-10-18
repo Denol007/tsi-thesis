@@ -1,0 +1,4 @@
+# go2-mujoco-sim on this Mac: DDS on loopback, the apartment's waypoints.
+interface: lo0
+domain: 0
+waypoints: ../../go2-mujoco-sim/sim/model/go2_apartment.waypoints.json
