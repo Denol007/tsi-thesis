@@ -6,7 +6,14 @@ interface otherwise). Everything here is blocking; the MCP server calls it
 from worker threads.
 
 Motion is serialised by a lock: one motor command at a time. stop() takes no
-lock, so it always gets through, even while another command is running.
+lock, so it always gets through, even while another command is running, and
+it ends any running move or turn.
+
+move() and turn() are the watchdog: they hold Move at 10 Hz in a closed loop
+on odometry/IMU, stop on an obstacle in the LiDAR cloud, on their own
+timeout, on stop(), or when the caller cancels; whichever way they end,
+StopMove is sent. If this process dies instead, Move stops arriving and the
+robot's own move timeout stops it (1 s in the simulator).
 """
 import io
 import math
@@ -16,11 +23,15 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
+import numpy as np
 from PIL import Image as PILImage
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelSubscriber
 from unitree_sdk2py.go2.sport.sport_client import SportClient
 from unitree_sdk2py.go2.video.video_client import VideoClient
+from unitree_sdk2py.idl.sensor_msgs.msg.dds_ import PointCloud2_
 from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_
+
+from .. import geometry as geo
 
 # SportModeState.mode, per Unitree's sport-service documentation
 MODES = {0: "idle", 1: "balance_stand", 2: "pose", 3: "locomotion", 5: "lying",
@@ -31,10 +42,37 @@ STAND_HEIGHT = 0.25          # body height above which the robot counts as stand
 LIE_HEIGHT = 0.15
 SETTLE_S = 1.2               # after standing up; the sim ignores Move for 1 s
 STALE_S = 1.0                # no sportmodestate for this long -> not connected
+LIDAR_STALE_S = 0.5          # no cloud for this long -> no motion
+OBSTACLE_BAND = (0.05, 0.55) # height above the floor of what the body can hit (a
+                             # table top higher up is not an obstacle)
+SELF_RADIUS = 0.15           # returns this close to the base are the robot itself
+
+TICK = 0.1                   # Move period, 10 Hz
+SPEED = {"forward": 0.5, "back": 0.3, "left": 0.25, "right": 0.25}   # m/s cruise
+MIN_SPEED = 0.1
+TURN_RATE = (0.25, 0.9)      # rad/s, min and max
+POS_TOL = 0.025              # m, a move is done this close to its target
+YAW_TOL = math.radians(1.5)
+STOP_MARGIN = 0.25           # m from the body edge: closer than this, stop
 
 
 class BackendError(RuntimeError):
     pass
+
+
+class Busy(BackendError):
+    """Another motion command holds the robot."""
+
+
+@dataclass
+class Motion:
+    """How a move or turn ended."""
+    status: str              # done | blocked | timeout | stopped | cancelled | error
+    detail: str
+    moved_m: float = 0.0
+    turned_deg: float = 0.0
+    duration_s: float = 0.0
+    clearance_m: float | None = None   # at the end, in the direction of motion
 
 
 @dataclass
@@ -78,14 +116,20 @@ class FrameStore:
 
 
 class Go2Backend:
-    def __init__(self, interface: str = "lo0", domain: int = 0, rpc_timeout: float = 3.0):
+    def __init__(self, interface: str = "lo0", domain: int = 0, rpc_timeout: float = 3.0,
+                 lidar_mount: tuple = (0.19, 0.0, 0.06)):
         self.interface = interface
         self.domain = domain
         self.rpc_timeout = rpc_timeout
+        self.lidar_mount = np.asarray(lidar_mount, dtype=np.float32)   # sensor in the base frame
         self.frames = FrameStore()
         self.motion = threading.Lock()
+        self.move_calls = 0                # Move commands sent, ever; tests check L2 sent none
+        self._abort = threading.Event()    # set by stop(): ends the running move/turn
         self._sm = None
         self._sm_t = 0.0
+        self._cloud = None
+        self._cloud_t = 0.0
         self._started = False
 
     # ---------------------------------------------------------------- setup
@@ -95,6 +139,8 @@ class Go2Backend:
         ChannelFactoryInitialize(self.domain, self.interface)
         self._sub = ChannelSubscriber("rt/sportmodestate", SportModeState_)
         self._sub.Init(self._on_state, 10)
+        self._lidar_sub = ChannelSubscriber("rt/utlidar/cloud", PointCloud2_)
+        self._lidar_sub.Init(self._on_cloud, 2)
         self.sport = SportClient()
         self.sport.SetTimeout(self.rpc_timeout)
         self.sport.Init()
@@ -106,6 +152,9 @@ class Go2Backend:
 
     def _on_state(self, msg) -> None:
         self._sm, self._sm_t = msg, time.monotonic()
+
+    def _on_cloud(self, msg) -> None:
+        self._cloud, self._cloud_t = msg, time.monotonic()   # decoded on demand
 
     def wait_connected(self, timeout: float = 10.0) -> RobotState:
         return self._wait(lambda s: s.connected, timeout, "robot state on DDS")
@@ -141,6 +190,48 @@ class Go2Backend:
             raise BackendError(f"no robot state for {s.age_s:.1f} s -- robot or DDS link down")
         return s
 
+    # ----------------------------------------------------------------- lidar
+    def obstacles(self) -> tuple[np.ndarray, float]:
+        """LiDAR returns the body could hit, as body-frame XY, and the cloud's age.
+
+        The simulator publishes the cloud in the sensor frame ("utlidar_lidar")
+        at lidar_mount; a cloud in "odom" is moved into the body frame with the
+        current pose. Which one the real L1 sends is still to be checked on the
+        robot.
+        """
+        m, t = self._cloud, self._cloud_t
+        if m is None:
+            return np.zeros((0, 2), dtype=np.float32), math.inf
+        raw = np.frombuffer(bytes(m.data), dtype=np.uint8).reshape(-1, m.point_step)
+        p = raw[:, 0:12].copy().view(np.float32).reshape(-1, 3)
+        p = p[np.isfinite(p).all(axis=1)]
+        s = self.state()
+        if m.header.frame_id == "odom":
+            c, sn = math.cos(math.radians(s.yaw_deg)), math.sin(math.radians(s.yaw_deg))
+            dx, dy = p[:, 0] - s.x, p[:, 1] - s.y
+            xy = np.stack([c * dx + sn * dy, -sn * dx + c * dy], axis=1)
+            z_floor = p[:, 2] - (self._sm.position[2] - s.body_height)
+        else:
+            # Sensor -> base, then level it with the IMU's roll and pitch: a pitch of
+            # one degree lifts the floor 5 cm at 3 m, enough to read as a wall.
+            b = p + self.lidar_mount
+            roll, pitch = float(self._sm.imu_state.rpy[0]), float(self._sm.imu_state.rpy[1])
+            cr, sr, cp, sp = math.cos(roll), math.sin(roll), math.cos(pitch), math.sin(pitch)
+            R = np.array([[cp, sp * sr, sp * cr],          # Ry(pitch) @ Rx(roll)
+                          [0.0, cr, -sr],
+                          [-sp, cp * sr, cp * cr]], dtype=np.float32)
+            lv = b @ R.T
+            xy = lv[:, :2]
+            z_floor = lv[:, 2] + s.body_height
+        keep = ((z_floor > OBSTACLE_BAND[0]) & (z_floor < OBSTACLE_BAND[1])
+                & (np.hypot(xy[:, 0], xy[:, 1]) > SELF_RADIUS))
+        return xy[keep], time.monotonic() - t
+
+    def clearance(self, direction: str) -> float | None:
+        """Free distance ahead of the body edge in `direction`; None without a fresh cloud."""
+        xy, age = self.obstacles()
+        return None if age > LIDAR_STALE_S else geo.clearance(xy, direction)
+
     def _check(self, code: int, what: str) -> None:
         if code != 0:
             raise BackendError(f"{what} failed with SDK code {code}")
@@ -148,8 +239,122 @@ class Go2Backend:
     # ---------------------------------------------------------------- motion
     def stop(self) -> RobotState:
         """StopMove, without the motion lock: it must get through a running command."""
+        self._abort.set()
         self._check(self.sport.StopMove(), "StopMove")
         return self.state()
+
+    def _send_move(self, vx: float, vy: float, vyaw: float) -> None:
+        self.move_calls += 1
+        self.sport.Move(vx, vy, vyaw)
+
+    def _take_motion(self) -> None:
+        if not self.motion.acquire(blocking=False):
+            raise Busy("another motion command is running")
+        self._abort.clear()
+
+    def _end_motion(self, t0: float, result: Motion) -> Motion:
+        """Always: StopMove, let the body settle, then the lock goes."""
+        try:
+            self.sport.StopMove()
+            self._wait(lambda s: s.speed < 0.05, 1.5, "the robot to stop")
+        except BackendError as e:
+            result.detail += f"; after StopMove: {e}"
+        finally:
+            self.motion.release()
+        result.duration_s = round(time.monotonic() - t0, 2)
+        return result
+
+    def move(self, direction: str, distance: float, cancel: threading.Event | None = None,
+             timeout_s: float | None = None, stop_margin: float = STOP_MARGIN) -> Motion:
+        """Walk `distance` metres straight in `direction` (body frame at the start),
+        holding the heading and the line, slowing near the target and near
+        obstacles. Ends early on an obstacle closer than `stop_margin`."""
+        cancel = cancel or threading.Event()
+        ux, uy = geo.DIRECTIONS[direction]
+        vmax = SPEED[direction]
+        timeout_s = timeout_s or 2 * (distance / vmax + 1.0)
+        self._take_motion()
+        t0 = time.monotonic()
+        s0 = self.state()
+        yaw0 = math.radians(s0.yaw_deg)
+        wx, wy = geo.body_to_world(0, 0, yaw0, ux, uy)              # unit vector, world
+        nx, ny = -wy, wx                                             # its left normal
+        res = None
+        try:
+            while res is None:
+                s = self.state()
+                dx, dy = s.x - s0.x, s.y - s0.y
+                along, off = dx * wx + dy * wy, dx * nx + dy * ny
+                left = distance - along
+                clear = self.clearance(direction)
+                if cancel.is_set():
+                    res = Motion("cancelled", "the request was cancelled")
+                elif self._abort.is_set():
+                    res = Motion("stopped", "stop was called")
+                elif not s.connected or not s.standing:
+                    res = Motion("error", f"robot state lost or not standing (mode {s.mode})")
+                elif left < POS_TOL:
+                    res = Motion("done", "reached the target")
+                elif time.monotonic() - t0 > timeout_s:
+                    res = Motion("timeout", f"not there after {timeout_s:.1f} s")
+                elif clear is None:
+                    res = Motion("error", "no fresh LiDAR cloud")
+                elif clear < stop_margin:
+                    res = Motion("blocked", f"obstacle {clear:.2f} m ahead of the body")
+                else:
+                    v = min(vmax, 1.2 * left + 0.05, 0.8 * (clear - stop_margin) + 0.05)
+                    v = max(v, MIN_SPEED)
+                    side = max(-0.15, min(0.15, -1.0 * off))          # back onto the line
+                    yaw = math.radians(s.yaw_deg)
+                    vyaw = max(-0.5, min(0.5, 1.5 * geo.wrap(yaw0 - yaw)))
+                    gx, gy = v * wx + side * nx, v * wy + side * ny    # world velocity
+                    c, sn = math.cos(yaw), math.sin(yaw)
+                    self._send_move(c * gx + sn * gy, -sn * gx + c * gy, vyaw)
+                    time.sleep(TICK)
+        finally:
+            res = self._end_motion(t0, res or Motion("error", "motion loop failed"))
+        s = self.state()
+        res.moved_m = round((s.x - s0.x) * wx + (s.y - s0.y) * wy, 3)
+        res.clearance_m = self.clearance(direction)
+        return res
+
+    def turn(self, degrees: float, cancel: threading.Event | None = None,
+             timeout_s: float | None = None) -> Motion:
+        """Turn in place by `degrees` (positive = left), closed loop on IMU yaw."""
+        cancel = cancel or threading.Event()
+        target = math.radians(degrees)
+        timeout_s = timeout_s or 2 * (abs(target) / TURN_RATE[1] * 1.5 + 1.0)
+        self._take_motion()
+        t0 = time.monotonic()
+        last = math.radians(self.state().yaw_deg)
+        turned = 0.0                                                 # unwrapped
+        res = None
+        try:
+            while res is None:
+                s = self.state()
+                yaw = math.radians(s.yaw_deg)
+                turned += geo.wrap(yaw - last)
+                last = yaw
+                err = target - turned
+                if cancel.is_set():
+                    res = Motion("cancelled", "the request was cancelled")
+                elif self._abort.is_set():
+                    res = Motion("stopped", "stop was called")
+                elif not s.connected or not s.standing:
+                    res = Motion("error", f"robot state lost or not standing (mode {s.mode})")
+                elif abs(err) < YAW_TOL:
+                    res = Motion("done", "reached the heading")
+                elif time.monotonic() - t0 > timeout_s:
+                    res = Motion("timeout", f"not there after {timeout_s:.1f} s")
+                else:
+                    rate = max(TURN_RATE[0], min(TURN_RATE[1], 2.0 * abs(err)))
+                    self._send_move(0.0, 0.0, math.copysign(rate, err))
+                    time.sleep(TICK)
+        finally:
+            res = self._end_motion(t0, res or Motion("error", "motion loop failed"))
+        turned += geo.wrap(math.radians(self.state().yaw_deg) - last)
+        res.turned_deg = round(math.degrees(turned), 1)
+        return res
 
     def stand_up(self) -> RobotState:
         with self.motion:

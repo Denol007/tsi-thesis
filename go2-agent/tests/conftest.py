@@ -36,7 +36,7 @@ def sim(backend):
     log = open(ROOT / "tests" / ".sim.log", "w")
     p = subprocess.Popen(
         [str(SIM / "native" / "venv" / "bin" / "python"), str(SIM / "sim" / "go2_sim.py"),
-         "--scene", str(SIM / "sim" / "model" / "go2_apartment.xml"), "--lidar", "none"],
+         "--scene", str(SIM / "sim" / "model" / "go2_apartment.xml"), "--lidar", "cpu"],
         env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         backend._sm = None                     # forget a previous simulator's last state

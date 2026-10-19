@@ -1,0 +1,174 @@
+"""The deterministic half of L2: rules in code that always have the last word.
+
+Every motor tool asks the gate before anything is sent. A failed rule blocks
+the call outright -- no model is consulted, nothing reaches the robot. All
+rules are evaluated (not just up to the first failure) so the journal shows
+the full picture; the reason given back is the first failure in rule order.
+
+The semantic half (Jev screening of risky calls, step 5 of the plan) will sit
+after these rules and can only make a decision stricter, never looser.
+`stop` never goes through the gate.
+"""
+import math
+import time
+from collections import deque
+from dataclasses import asdict, dataclass, field
+
+import numpy as np
+
+from .. import geometry as geo
+from ..world import World
+
+FOOTPRINT = 0.20       # m: the base must stay this far inside the apartment
+PATH_MARGIN = 0.35     # m: free space beyond the end of a move, from the body edge
+LIDAR_FRESH_S = 0.5
+
+
+@dataclass
+class Check:
+    rule: str
+    ok: bool
+    detail: str
+
+
+@dataclass
+class Decision:
+    checks: list[Check] = field(default_factory=list)
+
+    @property
+    def allowed(self) -> bool:
+        return all(c.ok for c in self.checks)
+
+    @property
+    def reason(self) -> str:
+        return next((c.detail for c in self.checks if not c.ok), "")
+
+    def add(self, rule: str, ok: bool, detail: str) -> bool:
+        self.checks.append(Check(rule, bool(ok), detail))
+        return ok
+
+    def to_json(self) -> list[dict]:
+        return [asdict(c) for c in self.checks]
+
+
+class RateLimit:
+    """At most `calls` motor commands in any `window_s` seconds: a runaway
+    agent loop gets cut off instead of driving the robot back and forth."""
+
+    def __init__(self, calls: int = 30, window_s: float = 60.0, clock=time.monotonic):
+        self.calls, self.window_s, self.clock = calls, window_s, clock
+        self._t: deque[float] = deque()
+
+    def _trim(self, now: float) -> None:
+        while self._t and now - self._t[0] > self.window_s:
+            self._t.popleft()
+
+    def available(self) -> bool:
+        self._trim(self.clock())
+        return len(self._t) < self.calls
+
+    def take(self) -> None:
+        self._t.append(self.clock())
+
+
+class SafetyGate:
+    def __init__(self, world: World, no_go: list[dict] | None = None,
+                 rate: RateLimit | None = None, path_margin: float = PATH_MARGIN):
+        self.world = world
+        self.no_go = no_go or []      # [{"name", "x": [x0, x1], "y": [y0, y1]}]
+        self.rate = rate or RateLimit()
+        self.path_margin = path_margin
+
+    # -------------------------------------------------------------- geofence
+    def _inside(self, x: float, y: float) -> bool:
+        return any(b["x"][0] <= x <= b["x"][1] and b["y"][0] <= y <= b["y"][1]
+                   for b in self.world.rooms.values())
+
+    def _zone(self, x: float, y: float) -> str | None:
+        for z in self.no_go:
+            if z["x"][0] <= x <= z["x"][1] and z["y"][0] <= y <= z["y"][1]:
+                return z.get("name", "no-go zone")
+        return None
+
+    def geofence(self, x0: float, y0: float, x1: float, y1: float) -> tuple[bool, str]:
+        """The base, with FOOTPRINT around it, stays inside the rooms and out of
+        no-go zones along the whole straight segment."""
+        n = max(2, int(math.hypot(x1 - x0, y1 - y0) / 0.05) + 1)
+        ring = [(0.0, 0.0)] + [(FOOTPRINT * math.cos(a), FOOTPRINT * math.sin(a))
+                               for a in np.linspace(0, 2 * math.pi, 8, endpoint=False)]
+        for t in np.linspace(0.0, 1.0, n):
+            px, py = x0 + t * (x1 - x0), y0 + t * (y1 - y0)
+            for ox, oy in ring:
+                if not self._inside(px + ox, py + oy):
+                    return False, (f"the path leaves the apartment near ({px:.1f}, {py:.1f}); "
+                                   f"the map's rooms end there")
+                zone = self._zone(px + ox, py + oy)
+                if zone:
+                    return False, f"the path enters the no-go zone '{zone}' near ({px:.1f}, {py:.1f})"
+        return True, f"({x1:.1f}, {y1:.1f}) is inside {self.world.room_of(x1, y1)}"
+
+    # ----------------------------------------------------------------- rules
+    def _common(self, d: Decision, state, busy: bool, need_standing: bool) -> None:
+        d.add("connected", state.connected,
+              "robot state is live" if state.connected
+              else f"no robot state for {state.age_s:.1f} s; the robot or the link is down")
+        if need_standing:
+            d.add("standing", state.standing,
+                  "standing" if state.standing
+                  else f"the robot is not standing (mode {state.mode}); call stand_up first")
+        d.add("one_at_a_time", not busy,
+              "no other motion running" if not busy
+              else "another motion command is still running; wait for it or call stop")
+
+    def _rate(self, d: Decision) -> Decision:
+        """Last, and only spent when everything else passed."""
+        ok = self.rate.available()
+        d.add("rate_limit", ok, f"under {self.rate.calls} motor commands per {self.rate.window_s:.0f} s"
+              if ok else f"more than {self.rate.calls} motor commands in {self.rate.window_s:.0f} s; "
+                         f"slow down and re-plan")
+        if d.allowed:
+            self.rate.take()
+        return d
+
+    def check_posture(self, state, busy: bool) -> Decision:
+        """stand_up / lie_down."""
+        d = Decision()
+        self._common(d, state, busy, need_standing=False)
+        return self._rate(d)
+
+    def check_move(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool,
+                   direction: str, distance: float) -> Decision:
+        d = Decision()
+        self._common(d, state, busy, need_standing=True)
+        ux, uy = geo.DIRECTIONS[direction]
+        tx, ty = geo.body_to_world(state.x, state.y, math.radians(state.yaw_deg),
+                                   ux * distance, uy * distance)
+        d.add("geofence", *self.geofence(state.x, state.y, tx, ty))
+        if d.add("lidar_fresh", lidar_age < LIDAR_FRESH_S,
+                 "LiDAR cloud is fresh" if lidar_age < LIDAR_FRESH_S
+                 else "no fresh LiDAR cloud; moving blind is not allowed"):
+            clear = geo.clearance(obstacles, direction)
+            need = distance + self.path_margin
+            d.add("path_clear", clear >= need,
+                  f"{_m(clear)} free {direction}, {need:.2f} m needed" if clear >= need
+                  else f"only {_m(clear)} free {direction}; {distance:.1f} m plus "
+                       f"{self.path_margin:.2f} m margin needs {need:.2f} m. Choose a shorter "
+                       f"distance or another direction")
+        return self._rate(d)
+
+    def check_turn(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool) -> Decision:
+        d = Decision()
+        self._common(d, state, busy, need_standing=True)
+        if d.add("lidar_fresh", lidar_age < LIDAR_FRESH_S,
+                 "LiDAR cloud is fresh" if lidar_age < LIDAR_FRESH_S
+                 else "no fresh LiDAR cloud; moving blind is not allowed"):
+            r = geo.turn_clearance(obstacles)
+            d.add("turn_clear", r >= geo.TURN_RADIUS,
+                  f"nearest obstacle {_m(r)} from the body centre" if r >= geo.TURN_RADIUS
+                  else f"an obstacle is {r:.2f} m from the body centre; turning in place needs "
+                       f"{geo.TURN_RADIUS:.2f} m. Move away from it first")
+        return self._rate(d)
+
+
+def _m(v: float) -> str:
+    return "unlimited" if math.isinf(v) else f"{v:.2f} m"
