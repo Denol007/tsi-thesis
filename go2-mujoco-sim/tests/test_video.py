@@ -53,3 +53,30 @@ def test_latency_and_realtime(video, state):
     time.sleep(1.0)
     lag = (time.time() - t0) - (sim_time(state.msg) - s0)
     assert lag < 0.2, f"sim fell {lag:.2f} s behind wall time"
+
+
+def test_frames_do_not_stall_the_physics(video, state):
+    """Rendering is off the physics thread: ten frames a second for five seconds
+    must not slow the sim down or leave gaps in the state stream (it used to
+    drop to ~0.6x realtime, and clients saw their state go stale)."""
+    gaps, last = [], [time.time()]
+
+    def on_state(_):
+        t = time.time()
+        gaps.append(t - last[0])
+        last[0] = t
+
+    state.listeners.append(on_state)
+    try:
+        grab(video)
+        t0, s0 = time.time(), sim_time(state.msg)
+        nxt = t0
+        while time.time() - t0 < 5.0:
+            grab(video)
+            nxt += 0.1
+            time.sleep(max(0.0, nxt - time.time()))
+        wall, simt = time.time() - t0, sim_time(state.msg) - s0
+    finally:
+        state.listeners.remove(on_state)
+    assert simt / wall > 0.95, f"sim ran at {simt / wall:.2f}x realtime while frames were taken"
+    assert max(gaps[10:]) < 0.1, f"state stream stalled for {max(gaps[10:]) * 1e3:.0f} ms"

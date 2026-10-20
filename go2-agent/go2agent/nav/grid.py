@@ -120,8 +120,13 @@ class ObstacleGrid:
         lo_i, lo_j = self.cell(room["x"][0] + inset, room["y"][0] + inset)
         hi_i, hi_j = self.cell(room["x"][1] - inset, room["y"][1] - inset)
 
+        k_in = int(START_SLACK / RES)
+
         def inside(i, j):
-            return lo_i <= i <= hi_i and lo_j <= j <= hi_j
+            """In the room (kept off its edges), or near the start or the goal: a robot
+            standing in a doorway, or a place by the wall, must still get out or in."""
+            return (lo_i <= i <= hi_i and lo_j <= j <= hi_j) or \
+                (i - i0) ** 2 + (j - j0) ** 2 <= k_in ** 2 or (i - gi) ** 2 + (j - gj) ** 2 <= k_in ** 2
 
         free = clear >= 0
         # Walk away from whatever the robot already stands next to.

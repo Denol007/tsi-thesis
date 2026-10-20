@@ -30,11 +30,14 @@ class State:
 
     def __init__(self):
         self.msg = None
+        self.listeners = []             # fn(msg) on every message, for tests that time the stream
         self.sub = ChannelSubscriber("rt/sportmodestate", SportModeState_)
         self.sub.Init(self._on, 10)
 
     def _on(self, m):
         self.msg = m
+        for fn in list(self.listeners):
+            fn(m)
 
     def wait(self, pred, timeout, what="condition"):
         t0 = time.time()

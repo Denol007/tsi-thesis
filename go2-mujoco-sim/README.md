@@ -262,6 +262,12 @@ Pose control measures ±20° roll, ±21° pitch, body height 0.23–0.38 m.
 9. **A stand needs a gait phase with all four feet in stance.** Diagonal pairs
    are half a cycle apart, so with a 0.6 duty factor only phases 0.4–0.5 have
    both pairs down; the old 0.7 held one pair mid-swing (three legs, 14° roll).
+10. **Never render on the physics thread.** A 1280x720 frame takes 25-130 ms to render
+    and encode; done inside the step loop, ten frames a second dragged the sim to ~0.6x
+    realtime and stalled every topic, so clients saw their state and LiDAR go stale.
+    `GetImageSample` now snapshots `qpos` and returns a deferred reply; a render thread
+    with its own `MjData` and GL context renders the snapshot and answers
+    (`tests/test_video.py::test_frames_do_not_stall_the_physics`).
 
 ## Scripts
 

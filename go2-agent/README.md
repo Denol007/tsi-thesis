@@ -4,9 +4,10 @@ L1 of the thesis architecture: the Unitree Go2 as a **Model Context Protocol ser
 Any MCP client — a cloud LLM, a local one, or a Jev router — drives the robot through the
 same tools. Plan and design: [`../docs/plan-l1-mcp.md`](../docs/plan-l1-mcp.md).
 
-Status: **steps 1–3** — the skeleton, `move`/`turn` behind the deterministic L2 gate, the
-motion watchdog, the audit journal, and `go_to` over the waypoint graph. Perception through
-Jev (`describe_scene`, `find_object`, `approach`) is next.
+Status: **steps 1–4** — the skeleton, `move`/`turn` behind the deterministic L2 gate, the
+motion watchdog, the audit journal, `go_to` over the waypoint graph with obstacle avoidance,
+and perception through Jev (`describe_scene`, `find_object`, `look_around`, `approach`).
+Semantic screening in L2 and `ask_operator` are next.
 
 ```
 MCP client ─► go2agent.server ─► L2 SafetyGate ─► Go2Backend ─► SportClient / VideoClient /
@@ -42,6 +43,10 @@ and a waypoints file recorded on site.
 | `go_to` | `place`: enum of the map's places; route through the doorways, leg by leg, progress per leg | moves the robot |
 | `stop` | `StopMove`; never gated, bypasses the motion lock, ends a running move/turn/go_to | stops the robot |
 | `capture` | front-camera JPEG + `frame_id`, pose, room | read-only |
+| `describe_scene` | P(in view) for kinds of everyday things, `obstacle_ahead`, `text_for_robot` (one Jev request) | read-only, open world |
+| `find_object` | `target` in plain words → seen/sure, box, bearing, distance, map position | read-only, open world |
+| `look_around` | four photos a quarter turn apart; with a `target`, ends facing it | moves the robot |
+| `approach` | walk up to a `target` in view, `stop_at` near/close = 0.8/0.5 m; ends with its photo | moves the robot |
 
 Resources: `robot://map` (places and rooms — never object positions), `robot://status`,
 `robot://frames/{frame_id}` (last 64 frames), `robot://audit/recent` (last 50 calls).
@@ -120,6 +125,29 @@ rate limit and holds the robot between legs, so no other motion slips in.
 Motion is height-aware throughout: for a low obstacle, the corridor a `move` sweeps is the feet
 (0.27 m ahead of the base, 0.20 m wide each side) rather than the nose, and turning in place
 needs 0.30 m around the base instead of 0.42 m.
+
+## Perception (`go2agent/judge/vision.py`, `go2agent/perception/camera.py`)
+
+Jev answers *whether* and *where in the image*; code answers *where on the floor*.
+
+- `VisionJudge` is an interface; `JevVision` sends the frame straight to Jev (`jev-1.14.0`,
+  pinned): `find` is one request with a Noul ("is it visible"), a Box and a Choice (none / one
+  / several), `describe` one request with a Noul per kind of thing plus `obstacle_ahead` and
+  `text_for_robot`. VLM-based judges (VLM → Jev, VLM alone) are planned as baselines on the
+  same interface. Thresholds from the apartment bench: 0.3 to keep looking, 0.7 to report.
+- `camera.locate`: bearing from the box centre (level pinhole camera, 89.2° wide), distance from
+  the box's bottom edge assuming it stands on the floor, checked against the nearest LiDAR
+  return within 5° of that bearing: if they agree within 30% the LiDAR's range is used; if the
+  LiDAR sees something clearly nearer, that is in between and the camera's estimate is kept;
+  above the horizon (on furniture) the LiDAR alone. The position is the front of the thing.
+- `approach` looks, turns to the target, walks at most 2 m (planned around obstacles like a
+  `go_to` leg), looks again; inside 0.75 m the camera loses the floor, so the last stretch to
+  `close` is on the LiDAR. Two misses in a row end it (`not_seen` at the start, `lost` later)
+  without moving for it.
+- Every judgement goes into the journal: probabilities, box, model id, latency, tokens.
+- Tests use an oracle judge (`tests/oracle_vision.py`, projects the ground-truth objects into
+  the camera) so the tools are tested for free and deterministically; one test runs the real
+  Jev when `TYPESAFE_API_KEY` is set: find the white sneaker and walk up to it.
 
 ## Journal (`go2agent/safety/journal.py`)
 

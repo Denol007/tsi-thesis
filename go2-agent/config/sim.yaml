@@ -9,3 +9,6 @@ no_go: []
 rate_limit: {calls: 30, window_s: 60}
 # One JSONL audit file per server run.
 journal_dir: ../runs
+# Who judges camera frames: jev (the frame straight to Jev; VLM baselines planned).
+# Pin the model version: the 0.3 / 0.7 thresholds are calibrated for it.
+vision: {judge: jev, model: jev-1.14.0, timeout_s: 5.0}

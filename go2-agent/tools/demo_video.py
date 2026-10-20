@@ -14,6 +14,7 @@ Three steps, each re-runnable on its own:
   render   camera with Jev boxes | map, as an MP4 (ffmpeg)
 
   scripts/run-tool.sh tools/demo_video.py record runs/demo
+  scripts/run-tool.sh tools/demo_video.py record runs/search --mission search   # needs the Jev key
   TYPESAFE_API_KEY=... scripts/run-tool.sh tools/demo_video.py jev runs/demo
   scripts/run-tool.sh tools/demo_video.py render runs/demo
 
@@ -39,6 +40,18 @@ SIM = ROOT.parent / "go2-mujoco-sim"
 APARTMENT = SIM / "sim" / "model" / "go2_apartment.xml"
 WAYPOINTS = SIM / "sim" / "model" / "go2_apartment.waypoints.json"
 TOUR = ["shoe_rack", "bedroom", "kitchen", "sofa", "tv", "bathroom", "front_door"]
+# A search mission: look around for a thing, walk up to it, go on to the next room.
+SEARCH = [("look_around", {"target": "white sneaker"}),
+          ("approach", {"target": "white sneaker", "stop_at": "close"}),
+          ("go_to", {"place": "bedroom"}),
+          ("look_around", {"target": "red boot"}),
+          ("approach", {"target": "red boot", "stop_at": "near"}),
+          ("go_to", {"place": "sofa"}),
+          ("look_around", {"target": "blue backpack"}),
+          ("approach", {"target": "blue backpack", "stop_at": "near"}),
+          ("go_to", {"place": "kitchen"}),
+          ("look_around", {"target": "dog bowl"}),
+          ("approach", {"target": "dog bowl", "stop_at": "near"})]
 CLUTTER = [(-0.65, 0.0, 0.15, 0.15, 0.20), (3.75, -0.40, 0.12, 0.06, 0.04)]   # x y, half sizes
 FPS = 10
 HFOV = 2 * math.degrees(math.atan(math.tan(math.radians(29)) * 16 / 9))     # fovy 58, 16:9
@@ -65,7 +78,7 @@ def clutter_scene() -> Path:
     return out
 
 
-def record(out: Path, tour: list[str]) -> None:
+def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> None:
     import anyio
     from mcp import Client
 
@@ -77,7 +90,7 @@ def record(out: Path, tour: list[str]) -> None:
     (out / "frames").mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, GO2_IDL=str(SIM / "pkg"), PYTHONPATH=f"{SIM / 'sim'}:{SIM / 'pkg'}")
     sim = subprocess.Popen([str(SIM / "native" / "venv" / "bin" / "python"), str(SIM / "sim" / "go2_sim.py"),
-                            "--scene", str(clutter_scene()), "--lidar", "cpu"],
+                            "--scene", str(clutter_scene() if clutter else APARTMENT), "--lidar", "cpu"],
                            env=env, stdout=open(out / "sim.log", "w"), stderr=subprocess.STDOUT)
     meta = open(out / "frames.jsonl", "w")
     events = open(out / "events.jsonl", "w")
@@ -119,19 +132,32 @@ def record(out: Path, tour: list[str]) -> None:
 
         async def tour_run():
             async with Client(server) as c:
-                event(kind="tool", name="stand_up")
+                event(kind="tool", name="stand_up", args={})
                 await c.call_tool("stand_up", {})
                 await anyio.sleep(1.0)
-                for place in tour:
-                    event(kind="go_to", place=place)
+                for name, args in steps:
+                    event(kind="tool", name=name, args=args)
 
-                    async def progress(p, total, message, place=place):
-                        event(kind="progress", place=place, message=message)
+                    async def progress(p, total, message):
+                        event(kind="progress", message=message)
 
-                    r = (await c.call_tool("go_to", {"place": place}, progress_callback=progress)).structured_content
-                    event(kind="done", place=place, status=r["status"], detail=r["detail"])
-                    print(f"go_to {place}: {r['status']} ({r['duration_s']} s)", flush=True)
-                    await anyio.sleep(1.5)               # a moment to look at the place
+                    t = time.monotonic()
+                    r = (await c.call_tool(name, args, progress_callback=progress)).structured_content
+                    mark = None
+                    if name == "look_around" and r.get("best"):
+                        b = r["best"]
+                        mark = {"target": b["target"], "x": b["x"], "y": b["y"], "p": b["visible"]}
+                    elif name == "approach":
+                        seen = [x for x in r["sightings"] if x["seen"] and x["x"] is not None]
+                        if seen:
+                            mark = {"target": args["target"], "x": seen[-1]["x"], "y": seen[-1]["y"],
+                                    "p": seen[-1]["visible"]}
+                    detail = r["detail"]
+                    if name == "approach" and r.get("final_distance_m") is not None:
+                        detail = f"{r['final_distance_m']:.2f} m from {args['target']}"
+                    event(kind="done", name=name, status=r["status"], detail=detail, mark=mark)
+                    print(f"{name} {args}: {r['status']} ({time.monotonic() - t:.1f} s) {detail}", flush=True)
+                    await anyio.sleep(1.5)               # a moment to look
 
         th = threading.Thread(target=camera, daemon=True)
         th.start()
@@ -236,7 +262,7 @@ class MapPanel:
         unpack = lambda a: np.unpackbits(a)[:n].reshape(self.shape).astype(bool)
         return unpack(self.occ[f"tall_{k}"]), unpack(self.occ[f"low_{k}"])
 
-    def draw(self, row, trail, title, sub, target=None):
+    def draw(self, row, trail, title, sub, target=None, marks=()):
         im = Image.new("RGB", (self.size, self.size), (24, 26, 30))
         d = ImageDraw.Draw(im)
         for name, r in self.world["rooms"].items():
@@ -259,6 +285,11 @@ class MapPanel:
             d.ellipse([q[0] - 3, q[1] - 3, q[0] + 3, q[1] + 3], fill=(90, 140, 220))
         if len(trail) > 1:
             d.line([self.px(x, y) for x, y in trail], fill=(80, 200, 120), width=2)
+        for m in marks:                                  # where Jev + geometry put what was found
+            q = self.px(m["x"], m["y"])
+            d.line([q[0] - 7, q[1] - 7, q[0] + 7, q[1] + 7], fill=(255, 90, 200), width=3)
+            d.line([q[0] - 7, q[1] + 7, q[0] + 7, q[1] - 7], fill=(255, 90, 200), width=3)
+            d.text((q[0] + 10, q[1] - 8), m["target"], font=self.fs, fill=(255, 90, 200))
         x, y, yaw = row["x"], row["y"], math.radians(row["yaw"])
         c = self.px(x, y)
         reach = 2.0 * self.s
@@ -290,22 +321,38 @@ def render(out: Path, speed: float, preview: int | None = None) -> Path:
             jev[r["frame"]] = r["answers"]
     panel = MapPanel(out)
     f_big, f_lab = font(22), font(20)
-    video = out / "tour.mp4"
+    video = out / f"{out.name}.mp4"
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
                            "-s", "2000x720", "-r", str(FPS * speed), "-i", "-", "-c:v", "libx264",
                            "-pix_fmt", "yuv420p", "-crf", "22", "-movflags", "+faststart", str(video)],
                           stdin=subprocess.PIPE) if preview is None else None
     trail, ev_i, last_jev = [], 0, None
-    title, sub, target = "standing up", "", None
+    title, sub, target, looking_for, marks = "standing up", "", None, None, {}
+    stop_words = {"a", "an", "or", "the", "(shoe)"}
+
+    def is_target(k):
+        if not looking_for:
+            return False
+        return bool(set(looking_for.lower().split()) & (set(WHAT[k].lower().split()) - stop_words))
     for row in rows:
         while ev_i < len(events) and events[ev_i]["t"] <= row["t"]:
             e = events[ev_i]
-            if e["kind"] == "go_to":
+            if e["kind"] == "go_to":                       # recordings before the search mission
                 title, sub, target = f"go_to {e['place']}", "planning", e["place"]
+            elif e["kind"] == "tool":
+                args = e.get("args") or {}
+                title = e["name"] + (" " + " ".join(str(v) for v in args.values()) if args else "")
+                sub = ""
+                if e["name"] == "go_to":
+                    target, looking_for = args["place"], None
+                elif "target" in args:
+                    target, looking_for = None, args["target"]
             elif e["kind"] == "progress":
                 sub = e["message"]
             elif e["kind"] == "done":
                 sub = f"{e['status']}: {e['detail'][:70]}"
+                if e.get("mark"):
+                    marks[e["mark"]["target"]] = e["mark"]
             ev_i += 1
         trail.append((row["x"], row["y"]))
         cam = Image.open(out / "frames" / row["frame"]).convert("RGB")
@@ -323,17 +370,19 @@ def render(out: Path, speed: float, preview: int | None = None) -> Path:
                 l, t, r, bt = b
                 if max(l, t, r, bt) <= 1.0:                     # normalised -> pixels
                     l, r, t, bt = l * cam.width, r * cam.width, t * cam.height, bt * cam.height
-                d.rectangle([l, t, r, bt], outline=(255, 210, 0), width=4)
-                label = f"{k.replace('_', ' ')}  p={p:.2f}"
+                hit = is_target(k)
+                col = (80, 230, 120) if hit else (255, 210, 0)
+                d.rectangle([l, t, r, bt], outline=col, width=7 if hit else 4)
+                label = ("TARGET  " if hit else "") + f"{k.replace('_', ' ')}  p={p:.2f}"
                 tw = d.textlength(label, font=f_lab)
                 lx, ly = min(l, cam.width - tw - 12), max(40, t - 28)      # keep the label in frame
-                d.rectangle([lx, ly, lx + tw + 12, ly + 28], fill=(255, 210, 0))
+                d.rectangle([lx, ly, lx + tw + 12, ly + 28], fill=col)
                 d.text((lx + 6, ly + 3), label, font=f_lab, fill=(0, 0, 0))
                 seen.append(f"{k.replace('_', ' ')} {p:.2f}")
         d.rectangle([0, 0, cam.width, 40], fill=(0, 0, 0))
         d.text((12, 8), f"front camera  t={row['t']:.1f}s  {speed:g}x   Jev {MODEL}: "
                + (", ".join(seen) if seen else "nothing it is sure of"), font=f_big, fill=(255, 255, 255))
-        mp = panel.draw(row, trail, title, sub, target)
+        mp = panel.draw(row, trail, title, sub, target, list(marks.values()))
         frame = Image.new("RGB", (2000, 720))
         frame.paste(cam.resize((1280, 720)), (0, 0))
         frame.paste(mp, (1280, 0))
@@ -352,14 +401,19 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=["record", "jev", "render", "all"])
     ap.add_argument("out", type=Path)
-    ap.add_argument("--tour", nargs="+", default=TOUR)
+    ap.add_argument("--mission", choices=["tour", "search"], default="tour",
+                    help="tour: go_to the places; search: look_around + approach things, room by room")
+    ap.add_argument("--tour", nargs="+", default=TOUR, help="places for the tour mission")
     ap.add_argument("--every", type=int, default=1, help="ask Jev about every n-th frame")
     ap.add_argument("--concurrency", type=int, default=8)
     ap.add_argument("--speed", type=float, default=2.0, help="playback speed of the video")
     ap.add_argument("--preview", type=int, help="render only this frame, to preview.png")
     a = ap.parse_args()
     if a.step in ("record", "all"):
-        record(a.out, a.tour)
+        if a.mission == "search":
+            record(a.out, SEARCH, clutter=False)
+        else:
+            record(a.out, [("go_to", {"place": p}) for p in a.tour])
     if a.step in ("jev", "all"):
         asyncio.run(jev(a.out, a.every, a.concurrency))
     if a.step in ("render", "all"):

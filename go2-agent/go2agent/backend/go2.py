@@ -147,6 +147,7 @@ class Frame:
     x: float
     y: float
     yaw_deg: float
+    body_height: float = 0.32     # the camera's height above the floor
 
 
 @dataclass
@@ -473,6 +474,6 @@ class Go2Backend:
         self._check(code, "GetImageSample")
         jpeg = bytes(data)
         w, h = PILImage.open(io.BytesIO(jpeg)).size
-        f = Frame(uuid.uuid4().hex[:12], jpeg, w, h, time.time(), s.x, s.y, s.yaw_deg)
+        f = Frame(uuid.uuid4().hex[:12], jpeg, w, h, time.time(), s.x, s.y, s.yaw_deg, s.body_height)
         self.frames.add(f)
         return f

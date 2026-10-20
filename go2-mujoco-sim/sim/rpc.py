@@ -13,9 +13,12 @@ unitree_sdk2py.rpc.Server is deliberately not used:
 
 Requests are taken from `pump()`, which the main loop calls once per physics
 step, so a handler runs at most one step (2 ms) after the request arrives. The
-SDK client times out after 1 s.
+SDK client times out after 1 s. A handler with slow work (rendering a camera
+frame) returns a `Deferred` instead of the answer and finishes the work off the
+physics thread; the reply goes out from whichever thread completes it.
 """
 import json
+import threading
 
 from cyclonedds.core import Qos, Policy
 from cyclonedds.util import duration
@@ -40,6 +43,30 @@ _QOS = Qos(Policy.Reliability.Reliable(duration(milliseconds=100)),
            Policy.History.KeepLast(32))
 
 
+class Deferred:
+    """An answer that is not ready yet. The handler returns it; whoever does the
+    work calls set(code, payload) later, from any thread."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._value = None
+        self._then = None
+
+    def set(self, code, payload):
+        with self._lock:
+            self._value, then = (code, payload), self._then
+        if then:
+            then(code, payload)
+
+    def then(self, fn):
+        with self._lock:
+            value = self._value
+            if value is None:
+                self._then = fn
+        if value is not None:
+            fn(*value)
+
+
 class RpcServer:
     """One RPC service. `handlers` maps api_id -> fn(params: dict) -> (code, payload).
 
@@ -58,15 +85,21 @@ class RpcServer:
     def pump(self):
         for req in take(self.reader, 32):
             self.n_req += 1
-            code, payload = self._dispatch(req)
+            result = self._dispatch(req)
             if req.header.policy.noreply:
                 continue
-            data, binary = (payload, b"") if isinstance(payload, str) else ("", payload)
-            self.writer.write(Response_(
-                header=ResponseHeader_(identity=req.header.identity,
-                                       status=ResponseStatus_(code=code)),
-                data=data if code == RPC_OK else "",
-                binary=list(binary) if code == RPC_OK else []))
+            if isinstance(result, Deferred):
+                result.then(lambda code, payload, req=req: self._reply(req, code, payload))
+            else:
+                self._reply(req, *result)
+
+    def _reply(self, req, code, payload):
+        data, binary = (payload, b"") if isinstance(payload, str) else ("", payload)
+        self.writer.write(Response_(
+            header=ResponseHeader_(identity=req.header.identity,
+                                   status=ResponseStatus_(code=code)),
+            data=data if code == RPC_OK else "",
+            binary=list(binary) if code == RPC_OK else []))
 
     def _dispatch(self, req):
         api = req.header.identity.api_id

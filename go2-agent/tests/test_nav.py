@@ -110,8 +110,8 @@ async def test_stop_ends_a_go_to(server, backend):
             out["move"] = await call(c, "move", direction="forward", distance="step")
             await call(c, "stop")
             t0 = time.monotonic()
-    assert out["move"]["status"] == "rejected" and "another motion" in out["move"]["detail"]
     assert out["go"]["status"] == "stopped", out["go"]
+    assert out["move"]["status"] == "rejected" and "another motion" in out["move"]["detail"]
     assert not out["go"]["reached"]
     assert time.monotonic() - t0 < 2.0
     assert backend.state().speed < 0.1
@@ -123,5 +123,5 @@ async def test_journal_records_routes(journal):
     assert len(reached) == len(TOUR)
     for r in reached:
         assert r["result"]["route"][-1] == r["args"]["place"]
-        assert all(leg["status"] == "done" for leg in r["result"]["legs"])
+        assert r["result"]["legs"][-1]["status"] == "done"     # earlier legs may have been re-planned
         assert r["pose_after"]["room"] is not None

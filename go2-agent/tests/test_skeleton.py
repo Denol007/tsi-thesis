@@ -8,7 +8,8 @@ from mcp import Client
 from PIL import Image
 
 EXPECTED_TOOLS = {"get_status", "list_places", "check_path", "stand_up", "lie_down", "stop",
-                  "move", "turn", "go_to", "capture"}
+                  "move", "turn", "go_to", "capture", "describe_scene", "find_object", "look_around",
+                  "approach"}
 
 
 async def test_tools_and_annotations(server):
@@ -20,6 +21,8 @@ async def test_tools_and_annotations(server):
     assert tools["stand_up"].annotations.destructive_hint
     assert tools["move"].annotations.destructive_hint and tools["turn"].annotations.destructive_hint
     assert tools["check_path"].annotations.read_only_hint
+    assert tools["find_object"].annotations.read_only_hint and tools["find_object"].annotations.open_world_hint
+    assert tools["approach"].annotations.destructive_hint
     assert not tools["stop"].annotations.destructive_hint
     for name in EXPECTED_TOOLS:                          # nothing takes a free number
         props = tools[name].input_schema.get("properties", {})
