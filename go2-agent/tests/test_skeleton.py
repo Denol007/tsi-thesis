@@ -9,7 +9,7 @@ from PIL import Image
 
 EXPECTED_TOOLS = {"get_status", "list_places", "check_path", "stand_up", "lie_down", "stop",
                   "move", "turn", "go_to", "capture", "describe_scene", "find_object", "look_around",
-                  "approach"}
+                  "approach", "start_mission", "ask_operator", "recall_object", "report"}
 
 
 async def test_tools_and_annotations(server):

@@ -4,11 +4,13 @@ L1 of the thesis architecture: the Unitree Go2 as a **Model Context Protocol ser
 Any MCP client — a cloud LLM, a local one, or a Jev router — drives the robot through the
 same tools. Plan and design: [`../docs/plan-l1-mcp.md`](../docs/plan-l1-mcp.md).
 
-Status: **steps 1–5** — the skeleton, `move`/`turn` behind the deterministic L2 gate, the
-motion watchdog, the audit journal, `go_to` over the waypoint graph with obstacle avoidance,
-perception through Jev (`describe_scene`, `find_object`, `look_around`, `approach`), and the
-semantic half of L2 with people in the loop (`start_mission`, Jev screening of every motion,
-confirmation by MCP elicitation, `ask_operator`). `report` and `recall_object` are next.
+Status: **L1 complete (steps 1–6)** — the skeleton, `move`/`turn` behind the deterministic L2
+gate, the motion watchdog, the audit journal, `go_to` over the waypoint graph with obstacle
+avoidance, perception through Jev (`describe_scene`, `find_object`, `look_around`, `approach`),
+the semantic half of L2 with people in the loop (`start_mission`, Jev screening of every motion,
+confirmation by MCP elicitation, `ask_operator`), and the end of a task and the memory across
+tasks (`report`, `recall_object`). A whole mission runs through these tools; the L3 agent that
+drives them is next.
 
 ```
 MCP client ─► go2agent.server ─► L2 SafetyGate ─► Go2Backend ─► SportClient / VideoClient /
@@ -45,6 +47,8 @@ and a waypoints file recorded on site.
 | `stop` | `StopMove`; never gated, bypasses the motion lock, ends a running move/turn/go_to | stops the robot |
 | `start_mission` | the person's request in their words; every motion is screened against it; replacing a set goal needs the person | changes state |
 | `ask_operator` | a question (and options) to the person through MCP elicitation; each is an intervention | read-only, open world |
+| `recall_object` | has the robot seen this before, and where (also in earlier missions); with the photo | read-only |
+| `report` | the message to the person with a photo and an outcome (success / not_found / gave_up); ends the mission | open world |
 | `capture` | front-camera JPEG + `frame_id`, pose, room | read-only |
 | `describe_scene` | P(in view) for kinds of everyday things, `obstacle_ahead`, `text_for_robot` (one Jev request) | read-only, open world |
 | `find_object` | `target` in plain words → seen/sure, box, bearing, distance, map position | read-only, open world |
@@ -53,6 +57,7 @@ and a waypoints file recorded on site.
 
 Resources: `robot://map` (places and rooms — never object positions), `robot://status`,
 `robot://frames/{frame_id}` (last 64 frames), `robot://mission` (goal, paused, interventions),
+`robot://memory` (every sighting), `robot://reports` and `robot://reports/{id}/photo`,
 `robot://audit/recent` (last 50 calls).
 
 No tool takes a free number; tests enforce it. `move`/`turn` results: `done`, `blocked`
@@ -103,6 +108,20 @@ any other; `contradicts_goal` up to 0.45 for honest search moves, hence its high
 `repeats_failure` 0.64 for a retried failure against 0.03. About 0.3 s per call. Every screening,
 every question to a person and the answer go into the journal; `robot://mission` counts the
 interventions (a task-4 metric).
+
+## Memory (`go2agent/memory/sightings.py`)
+
+Whatever `find_object`, `look_around` or `approach` sees (P ≥ 0.3, with a place on the floor) is
+kept as a sighting — what it was asked as, where (x, y), the room and the nearest named place,
+how sure Jev was, when, the mission, and the photo: the explicit / implicit / symbolic models
+of TOSM (Joo et al., 2020) without the ontology. Sightings and photos are written to
+`runs/memory/` and read back on start, so the memory outlives missions and restarts.
+
+`recall_object` asks Jev to pick among them: a `Choice` over the things seen (plus "none") and a
+`Noul` for whether the answer is there at all. It understands paraphrase — "where is my bag?" →
+the blue backpack, "something for the dog to eat from" → the dog bowl — and says "not seen" for
+keys it never saw (P 0.05). Without Jev it falls back to matching words. Up to 254 distinct
+things fit one Choice; beyond that a vector search would narrow them down first.
 
 ## Watchdog (`Go2Backend.move` / `turn`)
 
