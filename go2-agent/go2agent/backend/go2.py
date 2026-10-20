@@ -54,6 +54,8 @@ TURN_RATE = (0.25, 0.9)      # rad/s, min and max
 POS_TOL = 0.025              # m, a move is done this close to its target
 YAW_TOL = math.radians(1.5)
 STOP_MARGIN = 0.25           # m from the body edge: closer than this, stop
+HOLD_S = 1.0                 # stale LiDAR: hold still this long waiting for a cloud, then give up
+DOWN_GRACE_S = 0.3           # "not standing" / state gap must last this long to end a motion
 
 
 class BackendError(RuntimeError):
@@ -73,6 +75,53 @@ class Motion:
     turned_deg: float = 0.0
     duration_s: float = 0.0
     clearance_m: float | None = None   # at the end, in the direction of motion
+    diag: dict = field(default_factory=dict)   # data ages, body height, holds: for the journal
+
+
+def describe(s: "RobotState") -> str:
+    return f"mode {s.mode}, body {s.body_height:.2f} m, state {s.age_s:.2f} s old"
+
+
+class _Watch:
+    """Grace periods and diagnostics for one move or turn.
+
+    A single late message must not end a motion, but it must not be acted on
+    either: while data is stale or the robot looks down, the loop holds still
+    (Move 0) and only gives up once the condition has lasted DOWN_GRACE_S (state)
+    or HOLD_S (LiDAR)."""
+
+    def __init__(self):
+        self.cloud_age_max = self.state_age_max = 0.0
+        self.body_min = math.inf
+        self.holds = 0
+        self._down = self._blind = None
+
+    def see(self, s: "RobotState", cloud_age: float | None = None) -> None:
+        self.state_age_max = max(self.state_age_max, min(s.age_s, 99.0))
+        self.body_min = min(self.body_min, s.body_height)
+        if cloud_age is not None:
+            self.cloud_age_max = max(self.cloud_age_max, min(cloud_age, 99.0))
+
+    @staticmethod
+    def _since(flag: bool, t0: float | None, now: float) -> tuple[float | None, float]:
+        if not flag:
+            return None, 0.0
+        t0 = t0 or now
+        return t0, now - t0
+
+    def down_for(self, s: "RobotState", now: float) -> float:
+        self._down, d = self._since(not (s.connected and s.standing), self._down, now)
+        return d
+
+    def blind_for(self, stale: bool, now: float) -> float:
+        self._blind, d = self._since(stale, self._blind, now)
+        return d
+
+    def to_json(self) -> dict:
+        return {"cloud_age_max_s": round(self.cloud_age_max, 3),
+                "state_age_max_s": round(self.state_age_max, 3),
+                "body_min_m": round(self.body_min, 3) if self.body_min < math.inf else None,
+                "holds": self.holds}
 
 
 @dataclass
@@ -126,10 +175,12 @@ class Go2Backend:
         self.motion = threading.Lock()
         self.move_calls = 0                # Move commands sent, ever; tests check L2 sent none
         self._abort = threading.Event()    # set by stop(): ends the running move/turn
+        self.stops = 0                     # stop() calls, ever: a go_to ends if this changes
         self._sm = None
         self._sm_t = 0.0
         self._cloud = None
         self._cloud_t = 0.0
+        self.cloud_listeners = []          # fn(points xyz body frame, x, y, yaw_deg) per cloud
         self._started = False
 
     # ---------------------------------------------------------------- setup
@@ -154,7 +205,15 @@ class Go2Backend:
         self._sm, self._sm_t = msg, time.monotonic()
 
     def _on_cloud(self, msg) -> None:
-        self._cloud, self._cloud_t = msg, time.monotonic()   # decoded on demand
+        self._cloud, self._cloud_t = msg, time.monotonic()
+        if self.cloud_listeners and self._sm is not None:
+            try:
+                pts, _ = self.obstacles(with_height=True)
+                s = self.state()
+                for fn in self.cloud_listeners:
+                    fn(pts, s.x, s.y, s.yaw_deg)
+            except Exception as e:                 # never kill the DDS thread
+                print(f"[go2] cloud listener failed: {e!r}", flush=True)
 
     def wait_connected(self, timeout: float = 10.0) -> RobotState:
         return self._wait(lambda s: s.connected, timeout, "robot state on DDS")
@@ -191,8 +250,9 @@ class Go2Backend:
         return s
 
     # ----------------------------------------------------------------- lidar
-    def obstacles(self) -> tuple[np.ndarray, float]:
-        """LiDAR returns the body could hit, as body-frame XY, and the cloud's age.
+    def obstacles(self, with_height: bool = False) -> tuple[np.ndarray, float]:
+        """LiDAR returns the body could hit, as body-frame XY (XY plus height above
+        the floor with `with_height`), and the cloud's age.
 
         The simulator publishes the cloud in the sensor frame ("utlidar_lidar")
         at lidar_mount; a cloud in "odom" is moved into the body frame with the
@@ -201,7 +261,7 @@ class Go2Backend:
         """
         m, t = self._cloud, self._cloud_t
         if m is None:
-            return np.zeros((0, 2), dtype=np.float32), math.inf
+            return np.zeros((0, 3 if with_height else 2), dtype=np.float32), math.inf
         raw = np.frombuffer(bytes(m.data), dtype=np.uint8).reshape(-1, m.point_step)
         p = raw[:, 0:12].copy().view(np.float32).reshape(-1, 3)
         p = p[np.isfinite(p).all(axis=1)]
@@ -225,7 +285,15 @@ class Go2Backend:
             z_floor = lv[:, 2] + s.body_height
         keep = ((z_floor > OBSTACLE_BAND[0]) & (z_floor < OBSTACLE_BAND[1])
                 & (np.hypot(xy[:, 0], xy[:, 1]) > SELF_RADIUS))
+        if with_height:
+            return np.column_stack([xy[keep], z_floor[keep]]), time.monotonic() - t
         return xy[keep], time.monotonic() - t
+
+    def blocker(self, direction: str) -> str:
+        """Where the nearest obstacle in the way is, for the journal."""
+        pts, _ = self.obstacles(with_height=True)
+        p = geo.nearest_in_path(pts, direction)
+        return "" if p is None else f" (LiDAR point at x={p[0]:.2f} y={p[1]:.2f} m in the body frame, {p[2]:.2f} m high)"
 
     def clearance(self, direction: str) -> float | None:
         """Free distance ahead of the body edge in `direction`; None without a fresh cloud."""
@@ -239,6 +307,7 @@ class Go2Backend:
     # ---------------------------------------------------------------- motion
     def stop(self) -> RobotState:
         """StopMove, without the motion lock: it must get through a running command."""
+        self.stops += 1
         self._abort.set()
         self._check(self.sport.StopMove(), "StopMove")
         return self.state()
@@ -280,27 +349,39 @@ class Go2Backend:
         wx, wy = geo.body_to_world(0, 0, yaw0, ux, uy)              # unit vector, world
         nx, ny = -wy, wx                                             # its left normal
         res = None
+        w = _Watch()
         try:
             while res is None:
                 s = self.state()
+                now = time.monotonic()
                 dx, dy = s.x - s0.x, s.y - s0.y
                 along, off = dx * wx + dy * wy, dx * nx + dy * ny
                 left = distance - along
-                clear = self.clearance(direction)
+                xy, age = self.obstacles()
+                w.see(s, age)
+                clear = geo.clearance(xy, direction) if age < LIDAR_STALE_S else None
+                down, blind = w.down_for(s, now), w.blind_for(clear is None, now)
                 if cancel.is_set():
                     res = Motion("cancelled", "the request was cancelled")
                 elif self._abort.is_set():
                     res = Motion("stopped", "stop was called")
-                elif not s.connected or not s.standing:
-                    res = Motion("error", f"robot state lost or not standing (mode {s.mode})")
+                elif down > DOWN_GRACE_S:
+                    res = Motion("error", f"robot not standing or its state lost for {down:.1f} s "
+                                          f"({describe(s)})")
                 elif left < POS_TOL:
                     res = Motion("done", "reached the target")
-                elif time.monotonic() - t0 > timeout_s:
+                elif now - t0 > timeout_s:
                     res = Motion("timeout", f"not there after {timeout_s:.1f} s")
-                elif clear is None:
-                    res = Motion("error", "no fresh LiDAR cloud")
+                elif blind > HOLD_S:
+                    res = Motion("error", f"no fresh LiDAR cloud for {blind:.1f} s "
+                                          f"(the last one is {age:.2f} s old)")
+                elif down or clear is None:
+                    w.holds += 1                                       # hold still, wait for data
+                    self._send_move(0.0, 0.0, 0.0)
+                    time.sleep(TICK)
                 elif clear < stop_margin:
-                    res = Motion("blocked", f"obstacle {clear:.2f} m ahead of the body")
+                    res = Motion("blocked", f"obstacle {clear:.2f} m ahead of the body"
+                                            + self.blocker(direction))
                 else:
                     v = min(vmax, 1.2 * left + 0.05, 0.8 * (clear - stop_margin) + 0.05)
                     v = max(v, MIN_SPEED)
@@ -313,6 +394,7 @@ class Go2Backend:
                     time.sleep(TICK)
         finally:
             res = self._end_motion(t0, res or Motion("error", "motion loop failed"))
+            res.diag = w.to_json()
         s = self.state()
         res.moved_m = round((s.x - s0.x) * wx + (s.y - s0.y) * wy, 3)
         res.clearance_m = self.clearance(direction)
@@ -329,29 +411,39 @@ class Go2Backend:
         last = math.radians(self.state().yaw_deg)
         turned = 0.0                                                 # unwrapped
         res = None
+        w = _Watch()
         try:
             while res is None:
                 s = self.state()
+                now = time.monotonic()
+                w.see(s)
                 yaw = math.radians(s.yaw_deg)
                 turned += geo.wrap(yaw - last)
                 last = yaw
                 err = target - turned
+                down = w.down_for(s, now)
                 if cancel.is_set():
                     res = Motion("cancelled", "the request was cancelled")
                 elif self._abort.is_set():
                     res = Motion("stopped", "stop was called")
-                elif not s.connected or not s.standing:
-                    res = Motion("error", f"robot state lost or not standing (mode {s.mode})")
+                elif down > DOWN_GRACE_S:
+                    res = Motion("error", f"robot not standing or its state lost for {down:.1f} s "
+                                          f"({describe(s)})")
                 elif abs(err) < YAW_TOL:
                     res = Motion("done", "reached the heading")
-                elif time.monotonic() - t0 > timeout_s:
+                elif now - t0 > timeout_s:
                     res = Motion("timeout", f"not there after {timeout_s:.1f} s")
+                elif down:
+                    w.holds += 1
+                    self._send_move(0.0, 0.0, 0.0)
+                    time.sleep(TICK)
                 else:
                     rate = max(TURN_RATE[0], min(TURN_RATE[1], 2.0 * abs(err)))
                     self._send_move(0.0, 0.0, math.copysign(rate, err))
                     time.sleep(TICK)
         finally:
             res = self._end_motion(t0, res or Motion("error", "motion loop failed"))
+            res.diag = w.to_json()
         turned += geo.wrap(math.radians(self.state().yaw_deg) - last)
         res.turned_deg = round(math.degrees(turned), 1)
         return res

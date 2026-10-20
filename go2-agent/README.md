@@ -4,9 +4,9 @@ L1 of the thesis architecture: the Unitree Go2 as a **Model Context Protocol ser
 Any MCP client — a cloud LLM, a local one, or a Jev router — drives the robot through the
 same tools. Plan and design: [`../docs/plan-l1-mcp.md`](../docs/plan-l1-mcp.md).
 
-Status: **steps 1–2** — the skeleton, plus `move`/`turn` behind the deterministic L2 gate,
-the motion watchdog and the audit journal. Navigation (`go_to`) and perception through Jev
-are next.
+Status: **steps 1–3** — the skeleton, `move`/`turn` behind the deterministic L2 gate, the
+motion watchdog, the audit journal, and `go_to` over the waypoint graph. Perception through
+Jev (`describe_scene`, `find_object`, `approach`) is next.
 
 ```
 MCP client ─► go2agent.server ─► L2 SafetyGate ─► Go2Backend ─► SportClient / VideoClient /
@@ -23,6 +23,7 @@ scripts/setup.sh                                  # .venv: cyclonedds, unitree_s
 scripts/run-mcp.sh                                # MCP over stdio, config/sim.yaml
 scripts/run-mcp.sh --http --port 8765             # or Streamable HTTP
 scripts/test.sh                                   # tests: starts its own headless simulator
+scripts/run-tool.sh tools/demo_video.py all runs/demo   # demo video: camera + Jev boxes + map
 ```
 
 On the robot: `scripts/run-mcp.sh --config config/robot.yaml` with the interface wired to it
@@ -38,7 +39,8 @@ and a waypoints file recorded on site.
 | `stand_up` / `lie_down` | `StandUp` → `BalanceStand` → settle / `StandDown` | moves the robot |
 | `move` | `direction` forward/back/left/right × `distance` step/short/medium = 0.3/1.0/2.5 m | moves the robot |
 | `turn` | `direction` left/right × `angle` slight/quarter/half = 20/90/180° | moves the robot |
-| `stop` | `StopMove`; never gated, bypasses the motion lock, ends a running move/turn | stops the robot |
+| `go_to` | `place`: enum of the map's places; route through the doorways, leg by leg, progress per leg | moves the robot |
+| `stop` | `StopMove`; never gated, bypasses the motion lock, ends a running move/turn/go_to | stops the robot |
 | `capture` | front-camera JPEG + `frame_id`, pose, room | read-only |
 
 Resources: `robot://map` (places and rooms — never object positions), `robot://status`,
@@ -74,9 +76,50 @@ a table top higher than the robot is not an obstacle.
 - In the loop: obstacle closer than 0.25 m from the body edge → `blocked`; segment timeout
   (2 × expected time) → `timeout`; `stop` → `stopped`; MCP request cancelled → `cancelled`.
   Every ending sends `StopMove`.
+- A late message does not end a motion, and is not acted on either: while the LiDAR cloud is
+  older than 0.5 s, or the robot looks down or its state is late, the loop holds still
+  (`Move 0`) and gives up only after 1 s without a cloud or 0.3 s down. Every move/turn writes
+  `diag` to the journal: the oldest cloud and state it saw, the lowest body height, the holds.
 - If the server process itself dies, `Move` stops arriving and the robot's own move timeout
   stops it (1 s in the simulator; on the Go2 still to be measured). Tested by killing the
   server mid-move.
+
+## Navigation (`go2agent/nav/graph.py`)
+
+The graph is built from the map the agent sees — places and room rectangles — so it works the
+same with a waypoints file recorded on the robot:
+
+- every `door_*` place gets an approach point 0.5 m to each side along its heading: doorways
+  are always crossed straight through the middle;
+- two points are joined when one room rectangle holds both (rectangles are convex, so the line
+  between them cannot meet that room's walls);
+- the robot's position joins the graph like any point; Dijkstra on straight-line length.
+
+Inside a room, legs go through a **local obstacle map** (`go2agent/nav/grid.py`) instead of a
+straight line:
+
+- every LiDAR cloud marks 5 cm cells of the map's area in the odom frame with when they were
+  hit and how high the return was; a cell stays occupied for 4 s after its last hit, so
+  something that drops into the blind zone next to the body is not forgotten at once;
+- obstacles are inflated by what they can hurt: anything taller than 15 cm by 0.32 m (half the
+  body width plus margin), low things — a shoe, a toy — by 0.25 m, since only the feet can touch
+  them; flat things under 5 cm (a towel, a rug) are not obstacles at all;
+- A* (8-connected, with a cost for passing close to things) runs inside the leg's room, kept
+  0.2 m from its edges like the geofence; the path is cut down to a few straight segments by
+  line of sight. Doorways are always crossed straight.
+
+Each segment is a turn plus a straight `move`, checked by L2 like any `move` (0.20 m of free
+space wanted beyond a leg's end at a place, 0.05 m at a detour corner). If a segment ends
+`blocked` or L2 rejects it for what the LiDAR sees, the robot stops, lets a few fresh clouds
+into the map and plans again (up to 3 times). `go_to` only ends `blocked` when there is no way
+through — a doorway or the whole passage taken. Arriving within 0.3 m of the place counts even
+if the last few centimetres are blocked: coming in at an angle towards a place that faces
+furniture, the last leg stops short of it rather than being refused. The whole `go_to` counts as one motor command for the
+rate limit and holds the robot between legs, so no other motion slips in.
+
+Motion is height-aware throughout: for a low obstacle, the corridor a `move` sweeps is the feet
+(0.27 m ahead of the base, 0.20 m wide each side) rather than the nose, and turning in place
+needs 0.30 m around the base instead of 0.42 m.
 
 ## Journal (`go2agent/safety/journal.py`)
 
@@ -90,6 +133,8 @@ the failure analysis. The client's model id and Jev probabilities join it in lat
 - SDK calls block; the server runs them in worker threads. One motor command at a time
   (lock); `stop` skips the lock so it always gets through. The MCP SDK handles requests
   concurrently, so `stop` arrives while a `move` is still running.
+- Never run two simulators at once (e.g. the sim's and this package's tests side by side):
+  both publish on DDS domain 0 and the backend sees two robots' states interleaved.
 - Not measured on the real robot yet: its move timeout, the `SportModeState` mode codes, and
   which frame `rt/utlidar/cloud` comes in (the backend handles the sensor frame with
   `lidar_mount` and `odom`). Odometry in the simulator is perfect; on the robot it drifts.

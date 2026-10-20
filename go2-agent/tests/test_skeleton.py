@@ -8,7 +8,7 @@ from mcp import Client
 from PIL import Image
 
 EXPECTED_TOOLS = {"get_status", "list_places", "check_path", "stand_up", "lie_down", "stop",
-                  "move", "turn", "capture"}
+                  "move", "turn", "go_to", "capture"}
 
 
 async def test_tools_and_annotations(server):

@@ -112,8 +112,8 @@ FURNITURE = {
 # and textures CC-BY 4.0, MJCF MIT). key -> (GSO dir, (x, y, z), yaw deg, what).
 # z is the surface it stands on; every model has its base at z = 0.
 OBJECTS = {
-    "sneakers":    ("Mens_Striper_Sneaker_in_White_rnp8HUli59Y",               (-1.10,  0.42, 0.0),    20, "white sneaker"),
-    "red_boot":    ("Womens_Betty_Chukka_Boot_in_Salt_Washed_Red_AL2YrOt9CRy", ( 0.70,  1.70, 0.0),   -35, "red boot"),
+    "sneakers":    ("Mens_Striper_Sneaker_in_White_rnp8HUli59Y",               (-1.10,  0.50, 0.0),   110, "white sneaker"),
+    "red_boot":    ("Womens_Betty_Chukka_Boot_in_Salt_Washed_Red_AL2YrOt9CRy", ( 0.30,  2.60, 0.0),   -35, "red boot"),
     "backpack":    ("Jansport_School_Backpack_Blue_Streak",                    ( 6.75, -3.35, 0.0),   160, "blue backpack"),
     "teddy_bear":  ("Lovable_Huggable_Cuddly_Boutique_Teddy_Bear_Beige",       ( 0.10,  2.20, 0.0),    60, "teddy bear"),
     "mug":         ("Cole_Hardware_Mug_Classic_Blue",                          ( 4.90, -2.05, 0.425),  30, "blue mug"),

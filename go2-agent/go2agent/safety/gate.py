@@ -120,8 +120,11 @@ class SafetyGate:
               "no other motion running" if not busy
               else "another motion command is still running; wait for it or call stop")
 
-    def _rate(self, d: Decision) -> Decision:
-        """Last, and only spent when everything else passed."""
+    def _rate(self, d: Decision, spend: bool = True) -> Decision:
+        """Last, and only spent when everything else passed. The legs of a go_to
+        are not counted: the go_to itself was."""
+        if not spend:
+            return d
         ok = self.rate.available()
         d.add("rate_limit", ok, f"under {self.rate.calls} motor commands per {self.rate.window_s:.0f} s"
               if ok else f"more than {self.rate.calls} motor commands in {self.rate.window_s:.0f} s; "
@@ -136,8 +139,18 @@ class SafetyGate:
         self._common(d, state, busy, need_standing=False)
         return self._rate(d)
 
+    def check_go_to(self, state, busy: bool) -> Decision:
+        """The route as a whole; each leg is checked again as it starts."""
+        d = Decision()
+        self._common(d, state, busy, need_standing=True)
+        return self._rate(d)
+
     def check_move(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool,
-                   direction: str, distance: float) -> Decision:
+                   direction: str, distance: float, margin: float | None = None,
+                   spend: bool = True) -> Decision:
+        """margin: free space wanted beyond the end. A go_to leg ends at a named
+        place, often facing furniture on purpose, and asks for less."""
+        margin = self.path_margin if margin is None else margin
         d = Decision()
         self._common(d, state, busy, need_standing=True)
         ux, uy = geo.DIRECTIONS[direction]
@@ -148,26 +161,31 @@ class SafetyGate:
                  "LiDAR cloud is fresh" if lidar_age < LIDAR_FRESH_S
                  else "no fresh LiDAR cloud; moving blind is not allowed"):
             clear = geo.clearance(obstacles, direction)
-            need = distance + self.path_margin
+            need = distance + margin
             d.add("path_clear", clear >= need,
                   f"{_m(clear)} free {direction}, {need:.2f} m needed" if clear >= need
                   else f"only {_m(clear)} free {direction}; {distance:.1f} m plus "
-                       f"{self.path_margin:.2f} m margin needs {need:.2f} m. Choose a shorter "
+                       f"{margin:.2f} m margin needs {need:.2f} m. Choose a shorter "
                        f"distance or another direction")
-        return self._rate(d)
+        return self._rate(d, spend)
 
-    def check_turn(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool) -> Decision:
+    def check_turn(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool,
+                   spend: bool = True) -> Decision:
         d = Decision()
         self._common(d, state, busy, need_standing=True)
         if d.add("lidar_fresh", lidar_age < LIDAR_FRESH_S,
                  "LiDAR cloud is fresh" if lidar_age < LIDAR_FRESH_S
                  else "no fresh LiDAR cloud; moving blind is not allowed"):
-            r = geo.turn_clearance(obstacles)
-            d.add("turn_clear", r >= geo.TURN_RADIUS,
-                  f"nearest obstacle {_m(r)} from the body centre" if r >= geo.TURN_RADIUS
-                  else f"an obstacle is {r:.2f} m from the body centre; turning in place needs "
-                       f"{geo.TURN_RADIUS:.2f} m. Move away from it first")
-        return self._rate(d)
+            room, p = geo.turn_margin(obstacles)
+            if room >= 0:
+                d.add("turn_clear", True, f"{_m(room)} to spare turning in place")
+            else:
+                low = obstacles.shape[1] > 2 and p[2] < geo.LOW_H
+                need = geo.TURN_RADIUS_LOW if low else geo.TURN_RADIUS
+                d.add("turn_clear", False,
+                      f"an obstacle is {math.hypot(p[0], p[1]):.2f} m from the body centre; turning "
+                      f"in place needs {need:.2f} m. Move away from it first")
+        return self._rate(d, spend)
 
 
 def _m(v: float) -> str:

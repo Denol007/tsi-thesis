@@ -28,15 +28,17 @@ def world():
 
 
 @pytest.fixture(scope="module")
-def sim(backend):
-    """One simulator per test module; tests inside a module share its state."""
+def sim(backend, request):
+    """One simulator per test module; tests inside a module share its state.
+    A module can set SCENE to run another scene file."""
+    scene = getattr(request.module, "SCENE", SIM / "sim" / "model" / "go2_apartment.xml")
     env = dict(os.environ)
     env["GO2_IDL"] = str(SIM / "pkg")
     env["PYTHONPATH"] = f"{SIM / 'sim'}:{SIM / 'pkg'}"
     log = open(ROOT / "tests" / ".sim.log", "w")
     p = subprocess.Popen(
         [str(SIM / "native" / "venv" / "bin" / "python"), str(SIM / "sim" / "go2_sim.py"),
-         "--scene", str(SIM / "sim" / "model" / "go2_apartment.xml"), "--lidar", "cpu"],
+         "--scene", str(scene), "--lidar", "cpu"],
         env=env, stdout=log, stderr=subprocess.STDOUT)
     try:
         backend._sm = None                     # forget a previous simulator's last state

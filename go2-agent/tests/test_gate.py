@@ -33,6 +33,10 @@ def test_clearance_sees_only_the_swept_corridor():
     assert math.isclose(geo.clearance(pts, "back"), 0.8 - geo.REAR, abs_tol=1e-6)
     assert math.isclose(geo.clearance(pts, "left"), 0.9 - geo.SIDE, abs_tol=1e-6)
     assert geo.clearance(pts, "right") == math.inf
+    beside = np.array([[0.09, -0.21]], dtype=np.float32)       # a shoe the body walks past
+    assert geo.clearance(beside, "forward") == math.inf
+    assert geo.clearance(beside, "back") == math.inf
+    assert math.isclose(geo.clearance(beside, "right"), 0.21 - geo.SIDE, abs_tol=1e-6)
     assert math.isclose(geo.turn_clearance(pts), math.hypot(0.8, 0.1), abs_tol=1e-6)
 
 
@@ -72,6 +76,11 @@ def test_lidar_rules():
     d = gate.check_move(standing(), NOTHING, 2.0, False, "forward", 0.3)
     assert not d.allowed and "LiDAR" in d.reason                # stale cloud: no motion
     d = gate.check_turn(standing(), np.array([[0.3, 0.2]], dtype=np.float32), 0.05, False)
+    assert not d.allowed and "turning in place" in d.reason
+    shoe = np.array([[0.33, 0.2, 0.08]], dtype=np.float32)       # low: only the feet matter
+    assert gate.check_turn(standing(), shoe, 0.05, False).allowed
+    box = np.array([[0.33, 0.2, 0.3]], dtype=np.float32)
+    d = gate.check_turn(standing(), box, 0.05, False)
     assert not d.allowed and "turning in place" in d.reason
 
 
