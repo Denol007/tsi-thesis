@@ -12,3 +12,6 @@ journal_dir: ../runs
 # Who judges camera frames: jev (the frame straight to Jev; VLM baselines planned).
 # Pin the model version: the 0.3 / 0.7 thresholds are calibrated for it.
 vision: {judge: jev, model: jev-1.14.0, timeout_s: 5.0}
+# The semantic half of L2: Jev reads every motor call (with the goal, the recent calls and the
+# current camera frame) before it runs. judge: off runs the deterministic rules only.
+screening: {judge: jev, model: jev-1.14.0, timeout_s: 5.0}

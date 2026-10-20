@@ -133,17 +133,17 @@ class SafetyGate:
             self.rate.take()
         return d
 
-    def check_posture(self, state, busy: bool) -> Decision:
+    def check_posture(self, state, busy: bool, spend: bool = True) -> Decision:
         """stand_up / lie_down."""
         d = Decision()
         self._common(d, state, busy, need_standing=False)
-        return self._rate(d)
+        return self._rate(d, spend)
 
-    def check_go_to(self, state, busy: bool) -> Decision:
+    def check_go_to(self, state, busy: bool, spend: bool = True) -> Decision:
         """The route as a whole; each leg is checked again as it starts."""
         d = Decision()
         self._common(d, state, busy, need_standing=True)
-        return self._rate(d)
+        return self._rate(d, spend)
 
     def check_move(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool,
                    direction: str, distance: float, margin: float | None = None,
