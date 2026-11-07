@@ -17,4 +17,10 @@ vision: {judge: jev, model: jev-1.14.0, timeout_s: 5.0}
 screening: {judge: jev, model: jev-1.14.0, timeout_s: 5.0}
 # What the robot has seen, kept between missions and restarts (JSONL + photos), and who answers
 # recall_object: jev (picks among the sightings, says if the answer is there) or words.
-memory: {path: ../runs/memory/sightings.jsonl, judge: jev, model: jev-1.14.0}
+memory:
+  path: ../runs/memory/sightings.jsonl
+  judge: jev
+  model: jev-1.14.0
+  # Every photo, CLIP-embedded into Qdrant on the laptop (docker compose up -d qdrant), so
+  # recall_object can answer about things the robot only walked past. Off if Qdrant is not up.
+  visual: {enabled: true, qdrant_url: "http://localhost:6333", dir: ../runs/memory/frames}

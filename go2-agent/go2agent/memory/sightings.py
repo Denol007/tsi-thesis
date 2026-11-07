@@ -97,9 +97,11 @@ class SightingMemory:
             return best.name
         return None
 
-    def add(self, what: str, x: float, y: float, p: float, frame_id: str, mission: str | None = None) -> Sighting:
+    def add(self, what: str, x: float, y: float, p: float, frame_id: str, mission: str | None = None,
+            t: float | None = None) -> Sighting:
+        """t: when it was seen (the frame's time); now by default."""
         s = Sighting(what, round(x, 2), round(y, 2), self.world.room_of(x, y), self.near_place(x, y),
-                     round(p, 3), frame_id, round(time.time(), 1), mission)
+                     round(p, 3), frame_id, round(t if t is not None else time.time(), 1), mission)
         with self._lock:
             # The same thing seen again at the same spot: keep the newest only.
             self._items = [o for o in self._items

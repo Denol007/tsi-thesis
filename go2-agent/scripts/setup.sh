@@ -18,7 +18,8 @@ PY="${PYTHON:-python3.12}"
 [ -d "$ROOT/.venv" ] || "$PY" -m venv "$ROOT/.venv"
 "$ROOT/.venv/bin/pip" install -q --upgrade pip
 "$ROOT/.venv/bin/pip" install -q "cyclonedds==0.10.2" "numpy>=1.24,<2" pillow pyyaml \
-    "mcp==2.3.0" "typesafe-sdk==0.7.5" pytest pytest-asyncio
+    "mcp==2.3.0" "typesafe-sdk==0.7.5" pytest pytest-asyncio \
+    "qdrant-client==1.13.3" "torch==2.5.1" "open_clip_torch==2.29.0"   # visual memory (CLIP + Qdrant)
 "$ROOT/.venv/bin/pip" install -q --no-deps "$SDK"
 "$ROOT/.venv/bin/pip" install -q --no-deps -e "$ROOT"
 # The editable install is a convenience only. macOS keeps re-marking files under

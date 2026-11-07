@@ -23,6 +23,7 @@ async def test_robot_stops_when_the_server_is_killed(sim, backend, world, tmp_pa
     cfg["waypoints"] = str((ROOT / "config" / cfg["waypoints"]).resolve())
     cfg["journal_dir"] = str(tmp_path)
     cfg["screening"] = {"judge": "off"}                 # this tests the watchdog, not the Jev check
+    cfg["memory"] = {"path": str(tmp_path / "sightings.jsonl"), "judge": "words", "visual": {"enabled": False}}
     config = tmp_path / "watchdog.yaml"                 # unique path: finds the process below
     config.write_text(yaml.safe_dump(cfg))
     params = StdioServerParameters(command=str(ROOT / "scripts" / "run-mcp.sh"),

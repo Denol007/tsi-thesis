@@ -108,3 +108,20 @@ async def test_the_detours_are_in_the_journal(journal):
     assert all(r["result"]["status"] == "reached" for r in gos)
     corners = sum(len(p["points"]) - 1 for r in gos for p in r["plans"])
     assert corners >= 2                                  # at least one detour corner per object
+
+
+async def test_making_room_to_turn(server, backend):
+    """Right up against the box, too close to turn in place: a look_around steps away
+    first instead of refusing every turn (the route planner keeps 0.32 m from tall
+    things, a turn needs 0.42 m -- a robot can end up where it cannot turn)."""
+    import anyio
+    async with Client(server) as c:
+        assert (await go(c, "hallway"))["status"] == "reached"
+        await c.call_tool("turn", {"direction": "left", "angle": "half"})    # face the box, west
+    await anyio.to_thread.run_sync(lambda: backend.move("forward", 0.25, stop_margin=0.02))
+    x_close = backend.state().x
+    assert gap(x_close, backend.state().y, BOX) < 0.42                     # too close to turn
+    async with Client(server) as c:
+        r = (await c.call_tool("look_around", {})).structured_content
+    assert r["status"] == "done", r
+    assert backend.state().x > x_close + 0.05                              # it stepped back first

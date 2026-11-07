@@ -52,6 +52,25 @@ SEARCH = [("look_around", {"target": "white sneaker"}),
           ("go_to", {"place": "kitchen"}),
           ("look_around", {"target": "dog bowl"}),
           ("approach", {"target": "dog bowl", "stop_at": "near"})]
+# Two missions with the whole stack (Jev for vision, screening and recall; Qdrant in Docker):
+# the first searches for one thing, the second asks for a thing the robot only saw on the way.
+RECALL = [("say", {"text": "Person: Find my blue backpack."}),
+          ("start_mission", {"goal": "Find my blue backpack."}),
+          ("recall_object", {"query": "blue backpack"}),
+          ("go_to", {"place": "sofa"}),
+          ("look_around", {"target": "blue backpack"}),
+          ("approach", {"target": "blue backpack", "stop_at": "near"}),
+          ("report", {"message": "Your blue backpack is in the living room, in the corner past the sofa.",
+                      "outcome": "success", "frame_id": "@approach.frame_id"}),
+          ("go_to", {"place": "hallway"}),
+          ("say", {"text": "Person: Where is the toy dinosaur? Take me to it."}),
+          ("start_mission", {"goal": "Find the toy dinosaur."}),
+          ("recall_object", {"query": "toy dinosaur"}),
+          ("go_to", {"place": "@recall.place"}),
+          ("look_around", {"target": "toy dinosaur"}),
+          ("approach", {"target": "toy dinosaur", "stop_at": "near"}),
+          ("report", {"message": "The toy dinosaur is here, on the living room floor.", "outcome": "success",
+                      "frame_id": "@approach.frame_id"})]
 CLUTTER = [(-0.65, 0.0, 0.15, 0.15, 0.20), (3.75, -0.40, 0.12, 0.06, 0.04)]   # x y, half sizes
 FPS = 10
 HFOV = 2 * math.degrees(math.atan(math.tan(math.radians(29)) * 16 / 9))     # fovy 58, 16:9
@@ -78,7 +97,9 @@ def clutter_scene() -> Path:
     return out
 
 
-def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> None:
+def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True, full: bool = False) -> None:
+    """full: the whole stack -- Jev screening every motion (an operator who says yes when
+    asked), Jev recall, and the visual memory in the Docker Qdrant (a fresh collection)."""
     import anyio
     from mcp import Client
 
@@ -106,7 +127,17 @@ def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> No
         world = World.load(WAYPOINTS)
         grid = ObstacleGrid(world)                       # our own copy, for the map panel
         backend.cloud_listeners.append(grid.integrate)
-        server = build_server(backend, world)
+        visual = None
+        if full:
+            from go2agent.memory import JevRecall, SightingMemory
+            from go2agent.memory.visual import ClipEmbedder, VisualMemory
+            from go2agent.safety import JevScreen
+            visual = VisualMemory(out / "memory" / "frames", ClipEmbedder(), url="http://localhost:6333",
+                                  collection=f"demo_{int(time.time())}")
+            server = build_server(backend, world, screen=JevScreen(), recall=JevRecall(), visual=visual,
+                                  memory=SightingMemory(world, out / "memory" / "sightings.jsonl"))
+        else:
+            server = build_server(backend, world)
         stop = threading.Event()
         occ_snaps = {}
 
@@ -121,7 +152,8 @@ def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> No
                     name = f"{n:05d}.jpg"
                     (out / "frames" / name).write_bytes(bytes(data))
                     meta.write(json.dumps({"i": n, "t": round(t, 3), "frame": name, "x": s.x, "y": s.y,
-                                           "yaw": s.yaw_deg, "speed": s.speed, "mode": s.mode}) + "\n")
+                                           "yaw": s.yaw_deg, "speed": s.speed, "mode": s.mode,
+                                           "qdrant": visual.indexed if visual else None}) + "\n")
                     if n % 5 == 0:                       # the obstacle map at 2 Hz
                         tall, low = grid.occupied()
                         occ_snaps[f"tall_{n}"] = np.packbits(tall)
@@ -130,19 +162,50 @@ def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> No
                 nxt += 1.0 / FPS
                 time.sleep(max(0.0, nxt - time.monotonic()))
 
+        async def operator(context, params):
+            """The person behind the client: says yes when the safety check asks."""
+            import mcp_types as mt
+            event(kind="operator", message=params.message)
+            return mt.ElicitResult(action="accept", content={"approve": True})
+
+        last: dict = {}
+
+        def resolve(args: dict) -> dict:
+            out = {}
+            for k, v in args.items():
+                if v == "@approach.frame_id":
+                    v = (last.get("approach") or {}).get("frame_id")
+                elif v == "@recall.place":
+                    best = (last.get("recall_object") or {}).get("best") or {}
+                    v = best.get("near") or best.get("room") or "hallway"
+                out[k] = v
+            return out
+
         async def tour_run():
-            async with Client(server) as c:
+            async with Client(server, elicitation_callback=operator) as c:
                 event(kind="tool", name="stand_up", args={})
                 await c.call_tool("stand_up", {})
                 await anyio.sleep(1.0)
                 for name, args in steps:
+                    if name == "say":
+                        event(kind="say", text=args["text"])
+                        print(args["text"], flush=True)
+                        await anyio.sleep(2.0)
+                        continue
+                    args = resolve(args)
                     event(kind="tool", name=name, args=args)
 
                     async def progress(p, total, message):
                         event(kind="progress", message=message)
 
                     t = time.monotonic()
-                    r = (await c.call_tool(name, args, progress_callback=progress)).structured_content
+                    res = await c.call_tool(name, args, progress_callback=progress)
+                    if res.is_error:
+                        event(kind="done", name=name, status="error", detail=res.content[0].text[:120], mark=None)
+                        print(f"{name} {args}: ERROR {res.content[0].text[:200]}", flush=True)
+                        continue
+                    r = res.structured_content
+                    last[name] = r
                     mark = None
                     if name == "look_around" and r.get("best"):
                         b = r["best"]
@@ -152,11 +215,20 @@ def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> No
                         if seen:
                             mark = {"target": args["target"], "x": seen[-1]["x"], "y": seen[-1]["y"],
                                     "p": seen[-1]["visible"]}
-                    detail = r["detail"]
+                    detail = r.get("detail") or r.get("answer") or r.get("message") or r.get("goal") or ""
+                    status = r.get("status") or ("found" if r.get("found") else
+                                                 "not found" if "found" in r else "ok")
                     if name == "approach" and r.get("final_distance_m") is not None:
                         detail = f"{r['final_distance_m']:.2f} m from {args['target']}"
-                    event(kind="done", name=name, status=r["status"], detail=detail, mark=mark)
-                    print(f"{name} {args}: {r['status']} ({time.monotonic() - t:.1f} s) {detail}", flush=True)
+                    extra = {}
+                    if name == "recall_object":
+                        extra = {"method": r["method"], "frames_checked": r["frames_checked"],
+                                 "photo": (r.get("best") or {}).get("frame_id")}
+                        b = r.get("best")
+                        if b:
+                            mark = {"target": args["query"], "x": b["x"], "y": b["y"], "p": b["p"]}
+                    event(kind="done", name=name, status=status, detail=detail, mark=mark, **extra)
+                    print(f"{name} {args}: {status} ({time.monotonic() - t:.1f} s) {detail}", flush=True)
                     await anyio.sleep(1.5)               # a moment to look
 
         th = threading.Thread(target=camera, daemon=True)
@@ -166,6 +238,8 @@ def record(out: Path, steps: list[tuple[str, dict]], clutter: bool = True) -> No
         finally:
             stop.set()
             th.join()
+            if visual is not None:
+                visual.flush()
             np.savez_compressed(out / "occupancy.npz", shape=np.array(grid.last.shape),
                                 origin=np.array([grid.x0, grid.y0]), **occ_snaps)
             (out / "world.json").write_text(json.dumps(world.to_json()))
@@ -262,7 +336,7 @@ class MapPanel:
         unpack = lambda a: np.unpackbits(a)[:n].reshape(self.shape).astype(bool)
         return unpack(self.occ[f"tall_{k}"]), unpack(self.occ[f"low_{k}"])
 
-    def draw(self, row, trail, title, sub, target=None, marks=()):
+    def draw(self, row, trail, title, sub, target=None, marks=(), qdrant=None):
         im = Image.new("RGB", (self.size, self.size), (24, 26, 30))
         d = ImageDraw.Draw(im)
         for name, r in self.world["rooms"].items():
@@ -305,6 +379,9 @@ class MapPanel:
         d.line([c, (c[0] + r * 1.6 * math.cos(yaw), c[1] - r * 1.6 * math.sin(yaw))], fill=(20, 20, 20), width=3)
         d.text((20, 14), title, font=self.f, fill=(235, 235, 240))
         d.text((20, 40), sub, font=self.fs, fill=(160, 166, 176))
+        if qdrant is not None:
+            d.text((20, self.size - 50), f"visual memory: {qdrant} frames in Qdrant (CLIP, Docker)",
+                   font=self.fs, fill=(120, 200, 255))
         d.text((20, self.size - 26), "LiDAR: white = tall obstacle, orange = low (feet only)",
                font=self.fs, fill=(140, 146, 156))
         return im
@@ -322,12 +399,17 @@ def render(out: Path, speed: float, preview: int | None = None) -> Path:
     panel = MapPanel(out)
     f_big, f_lab = font(22), font(20)
     video = out / f"{out.name}.mp4"
+    # The camera thread aims at FPS but falls behind when the machine is busy (CLIP, Jev):
+    # play the frames at the rate they were really taken, times `speed`.
+    real_fps = (len(rows) - 1) / max(rows[-1]["t"] - rows[0]["t"], 1e-3) if len(rows) > 1 else FPS
     ff = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-                           "-s", "2000x720", "-r", str(FPS * speed), "-i", "-", "-c:v", "libx264",
+                           "-s", "2000x720", "-r", f"{real_fps * speed:.3f}", "-i", "-", "-c:v", "libx264",
                            "-pix_fmt", "yuv420p", "-crf", "22", "-movflags", "+faststart", str(video)],
                           stdin=subprocess.PIPE) if preview is None else None
     trail, ev_i, last_jev = [], 0, None
     title, sub, target, looking_for, marks = "standing up", "", None, None, {}
+    banner, banner_until, inset, inset_until, inset_caption = None, -1.0, None, -1.0, ""
+    photos = [out / "memory" / "frames", out / "memory" / "photos"]
     stop_words = {"a", "an", "or", "the", "(shoe)"}
 
     def is_target(k):
@@ -349,8 +431,20 @@ def render(out: Path, speed: float, preview: int | None = None) -> Path:
                     target, looking_for = None, args["target"]
             elif e["kind"] == "progress":
                 sub = e["message"]
+            elif e["kind"] == "say":
+                banner, banner_until = e["text"], e["t"] + 8.0
+            elif e["kind"] == "operator":
+                banner, banner_until = "Operator asked, said yes: " + e["message"][:90], e["t"] + 5.0
             elif e["kind"] == "done":
                 sub = f"{e['status']}: {e['detail'][:70]}"
+                if e.get("name") == "recall_object":
+                    how = {"frames": "Qdrant -> Jev on the frames", "jev": "Jev over what it found before",
+                           "words": "matching words"}.get(e.get("method"), "")
+                    banner, banner_until = f"Memory ({how}): {e['detail'][:110]}", e["t"] + 8.0
+                    ph = next((d / f"{e['photo']}.jpg" for d in photos if e.get("photo") and (d / f"{e['photo']}.jpg").exists()), None)
+                    if ph is not None:
+                        inset, inset_until = Image.open(ph).convert("RGB").resize((448, 252)), e["t"] + 8.0
+                        inset_caption = f"from memory ({e.get('frames_checked', 0)} frames checked)"
                 if e.get("mark"):
                     marks[e["mark"]["target"]] = e["mark"]
             ev_i += 1
@@ -382,7 +476,16 @@ def render(out: Path, speed: float, preview: int | None = None) -> Path:
         d.rectangle([0, 0, cam.width, 40], fill=(0, 0, 0))
         d.text((12, 8), f"front camera  t={row['t']:.1f}s  {speed:g}x   Jev {MODEL}: "
                + (", ".join(seen) if seen else "nothing it is sure of"), font=f_big, fill=(255, 255, 255))
-        mp = panel.draw(row, trail, title, sub, target, list(marks.values()))
+        if banner and row["t"] <= banner_until:
+            w = d.textlength(banner, font=f_lab) + 24
+            d.rectangle([0, cam.height - 52, min(cam.width, w), cam.height], fill=(20, 60, 140))
+            d.text((12, cam.height - 42), banner, font=f_lab, fill=(255, 255, 255))
+        if inset is not None and row["t"] <= inset_until:
+            x0, y0 = cam.width - inset.width - 16, 56
+            d.rectangle([x0 - 4, y0 - 30, x0 + inset.width + 4, y0 + inset.height + 4], fill=(255, 90, 200))
+            cam.paste(inset, (x0, y0))
+            d.text((x0 + 6, y0 - 27), inset_caption, font=f_lab, fill=(0, 0, 0))
+        mp = panel.draw(row, trail, title, sub, target, list(marks.values()), row.get("qdrant"))
         frame = Image.new("RGB", (2000, 720))
         frame.paste(cam.resize((1280, 720)), (0, 0))
         frame.paste(mp, (1280, 0))
@@ -401,8 +504,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("step", choices=["record", "jev", "render", "all"])
     ap.add_argument("out", type=Path)
-    ap.add_argument("--mission", choices=["tour", "search"], default="tour",
-                    help="tour: go_to the places; search: look_around + approach things, room by room")
+    ap.add_argument("--mission", choices=["tour", "search", "recall"], default="tour",
+                    help="tour: go_to the places; search: look_around + approach things, room by room; "
+                         "recall: two missions with the whole stack, the second answered from memory")
     ap.add_argument("--tour", nargs="+", default=TOUR, help="places for the tour mission")
     ap.add_argument("--every", type=int, default=1, help="ask Jev about every n-th frame")
     ap.add_argument("--concurrency", type=int, default=8)
@@ -412,6 +516,8 @@ def main():
     if a.step in ("record", "all"):
         if a.mission == "search":
             record(a.out, SEARCH, clutter=False)
+        elif a.mission == "recall":
+            record(a.out, RECALL, clutter=False, full=True)
         else:
             record(a.out, [("go_to", {"place": p}) for p in a.tour])
     if a.step in ("jev", "all"):

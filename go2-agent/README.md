@@ -28,6 +28,8 @@ scripts/run-mcp.sh                                # MCP over stdio, config/sim.y
 scripts/run-mcp.sh --http --port 8765             # or Streamable HTTP
 scripts/test.sh                                   # tests: starts its own headless simulator
 scripts/run-tool.sh tools/demo_video.py all runs/demo   # demo video: camera + Jev boxes + map
+scripts/run-tool.sh tools/demo_video.py all runs/recall --mission recall   # two missions, the second from memory
+docker compose up -d qdrant                       # the visual memory's vector store (localhost:6333)
 ```
 
 On the robot: `scripts/run-mcp.sh --config config/robot.yaml` with the interface wired to it
@@ -121,7 +123,22 @@ of TOSM (Joo et al., 2020) without the ontology. Sightings and photos are writte
 `Noul` for whether the answer is there at all. It understands paraphrase — "where is my bag?" →
 the blue backpack, "something for the dog to eat from" → the dog bowl — and says "not seen" for
 keys it never saw (P 0.05). Without Jev it falls back to matching words. Up to 254 distinct
-things fit one Choice; beyond that a vector search would narrow them down first.
+things fit one Choice.
+
+**Visual memory** (`go2agent/memory/visual.py`): every photo the server takes — `capture`, every
+look of `find_object` / `look_around` / `approach`, the safety check's frame before each motion,
+and one at the end of every walked leg — is embedded with CLIP (open_clip ViT-B-32, LAION-2B,
+~40 ms on the Mac's GPU, in a background thread) and stored in **Qdrant on the laptop**
+(`docker compose up -d qdrant`; the robot runs nothing for it), with its pose, room, mission,
+the JPEG and the LiDAR obstacles of that moment on disk. Near-duplicate views are skipped.
+When the sightings have no answer, `recall_object` asks Qdrant for the 12 frames closest to
+the words, has Jev check each (Noul + Box; P >= 0.5 counts, since on a frame where the thing is
+small and far jev-1.14.0 gives 0.54-0.62 against <= 0.32 on the others), places the thing in every
+frame Jev is sure of with the camera geometry and the stored LiDAR, takes the weighted median
+(nearer views count more: a box around something small and far is rough), and adds it to the
+sightings with the frame's time. So the robot answers
+about things it only walked past ("where is the dog bowl?" after a `go_to kitchen`) and says
+"not seen" when none of the frames shows it. Vector search for recall, Jev for precision.
 
 ## Watchdog (`Go2Backend.move` / `turn`)
 
@@ -169,6 +186,11 @@ through — a doorway or the whole passage taken. Arriving within 0.3 m of the p
 if the last few centimetres are blocked: coming in at an angle towards a place that faces
 furniture, the last leg stops short of it rather than being refused. The whole `go_to` counts as one motor command for the
 rate limit and holds the robot between legs, so no other motion slips in.
+
+A route can end where a turn cannot start (the planner keeps the base 0.32 m from tall things,
+turning in place needs 0.42 m). When a turn is refused for that reason, the robot first steps
+away from the nearest obstacle — back, forward or sideways, 0.1–0.4 m, checked like any move —
+and turns then, instead of being stuck refusing every turn.
 
 Motion is height-aware throughout: for a low obstacle, the corridor a `move` sweeps is the feet
 (0.27 m ahead of the base, 0.20 m wide each side) rather than the nose, and turning in place
