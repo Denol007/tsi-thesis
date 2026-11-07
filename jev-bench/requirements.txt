@@ -1,0 +1,18 @@
+# jev-bench venv (python3.13), pinned to the versions the recorded results were made with.
+#   python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
+annotated-types==0.8.0
+anyio==4.15.1
+h11==0.16.0
+httpcore2==2.13.0
+httpx2==2.13.0
+idna==3.20
+numpy==2.5.4
+packaging==26.3
+pillow==13.0.0
+pydantic==2.13.5
+pydantic_core==2.46.5
+tenacity==9.1.4
+truststore==0.10.4
+typesafe-sdk==0.7.5
+typing_extensions==4.16.0
+typing-inspection==0.4.4

@@ -1,0 +1,25 @@
+# The native (macOS) simulator venv, pinned to the versions it was developed and tested with.
+# scripts/setup.sh --native installs these; MuJoCo-LiDAR comes from vendor/ (--no-deps).
+absl-py==2.5.0
+click==8.5.0
+cyclonedds==0.10.2
+etils==1.14.0
+fsspec==2026.9.0
+glfw==2.10.2
+iniconfig==2.3.1
+markdown-it-py==4.2.0
+mdurl==0.1.2
+mujoco==3.14.0
+numpy==1.26.4
+packaging==26.3
+pillow==13.0.0
+pluggy==1.7.0
+pygments==2.21.0
+pyopengl==3.1.10
+pytest==9.1.1
+rich==15.0.0
+rich-click==1.9.9
+scipy==1.17.1
+typing_extensions==4.16.0
+websockets==17.1
+zipp==4.1.0

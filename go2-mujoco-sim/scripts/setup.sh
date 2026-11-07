@@ -89,10 +89,13 @@ if [ "$NATIVE" = 1 ]; then
     rm -rf "$N/src"
   fi
   echo "[native] python venv"
-  [ -d "$N/venv" ] || python3 -m venv "$N/venv"
+  [ -d "$N/venv" ] || "${PYTHON:-python3.12}" -m venv "$N/venv"
   CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q --upgrade pip
-  CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q \
-    "numpy>=1.24,<2" scipy mujoco cyclonedds==0.10.2 pillow pytest
+  # cyclonedds 0.10.2's setup.py breaks on current setuptools (license metadata): build it
+  # against an older one, outside pip's build isolation.
+  "$N/venv/bin/pip" install -q "setuptools<70" wheel
+  CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q --no-build-isolation cyclonedds==0.10.2
+  CYCLONEDDS_HOME="$N/cyclonedds" "$N/venv/bin/pip" install -q -r "$N/requirements.txt"   # pinned
   "$N/venv/bin/pip" install -q --no-deps "$V/MuJoCo-LiDAR"
   CYCLONEDDS_HOME="$N/cyclonedds" DYLD_LIBRARY_PATH="$N/cyclonedds/lib" \
     "$N/venv/bin/python" -c "import mujoco,cyclonedds,mujoco_lidar,tkinter;print('[native] ok')"
