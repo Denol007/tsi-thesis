@@ -13,7 +13,8 @@ from go2agent.server import build_server
 from go2agent.world import World
 
 ROOT = Path(__file__).resolve().parents[1]
-SIM = ROOT.parent / "go2-mujoco-sim"
+# GO2_SIM: a simulator checkout elsewhere (the robot worktree has no built one of its own).
+SIM = Path(os.environ.get("GO2_SIM") or ROOT.parent / "go2-mujoco-sim")
 WAYPOINTS = SIM / "sim" / "model" / "go2_apartment.waypoints.json"
 
 

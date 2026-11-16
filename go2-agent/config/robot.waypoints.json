@@ -1,0 +1,26 @@
+{
+ "frame": "odom",
+ "_note": "The safety layer's outline, in the robot's odometry frame: origin where the Go2 was switched on, x straight ahead as it faced then, y to its left. Widened 2026-11-12 to 100 x 100 m so the robot can walk the whole floor: walls and furniture are the LiDAR's job, this outline only stops it wandering off the floor. It does NOT know about stairs or steps down: keep those out by narrowing the rectangle, or with no_go zones in robot.yaml. In explore mode the agent never sees this file.",
+ "waypoints": [
+  {
+   "name": "start",
+   "x": 0.0,
+   "y": 0.0,
+   "yaw": 0,
+   "room": "area",
+   "description": "where the robot was switched on"
+  }
+ ],
+ "rooms": {
+  "area": {
+   "x": [
+    -50.0,
+    50.0
+   ],
+   "y": [
+    -50.0,
+    50.0
+   ]
+  }
+ }
+}

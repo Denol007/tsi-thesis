@@ -24,3 +24,5 @@ memory:
   # Every photo, CLIP-embedded into Qdrant on the laptop (docker compose up -d qdrant), so
   # recall_object can answer about things the robot only walked past. Off if Qdrant is not up.
   visual: {enabled: true, qdrant_url: "http://localhost:6333", dir: ../runs/memory/frames}
+# The robot's eyes for a person watching (tools/live_view.py): every photo, with Jev's boxes.
+live_dir: ../runs/live

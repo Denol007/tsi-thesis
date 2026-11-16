@@ -1,0 +1,9 @@
+# The go2-mcp server on the robot (scripts/robot-setup.sh). No CLIP/torch: the visual
+# memory stays on the laptop for now; cyclonedds and unitree_sdk2py are installed apart.
+mcp==2.3.0
+mcp-types==2.3.0
+numpy==1.26.4
+PyYAML==6.0.3
+pillow==13.0.0
+typesafe-sdk==0.7.5
+qdrant-client==1.13.3

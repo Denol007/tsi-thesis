@@ -118,7 +118,7 @@ async def test_making_room_to_turn(server, backend):
     async with Client(server) as c:
         assert (await go(c, "hallway"))["status"] == "reached"
         await c.call_tool("turn", {"direction": "left", "angle": "half"})    # face the box, west
-    await anyio.to_thread.run_sync(lambda: backend.move("forward", 0.25, stop_margin=0.02))
+    await anyio.to_thread.run_sync(lambda: backend.move("forward", 0.35, stop_margin=0.02))   # until the box stops it
     x_close = backend.state().x
     assert gap(x_close, backend.state().y, BOX) < 0.42                     # too close to turn
     async with Client(server) as c:

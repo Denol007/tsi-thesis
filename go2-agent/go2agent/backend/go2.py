@@ -20,7 +20,7 @@ import math
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -37,22 +37,39 @@ from .. import geometry as geo
 MODES = {0: "idle", 1: "balance_stand", 2: "pose", 3: "locomotion", 5: "lying",
          6: "locked_stand", 7: "damping", 8: "recovering", 10: "sitting",
          11: "front_flip", 12: "front_jump", 13: "front_pounce"}
-UP = {"balance_stand", "pose", "locomotion", "locked_stand"}
+# "idle" is up too: the real Go2 (firmware with mcf_main) reports mode 0 both lying
+# (body 0.08 m) and standing after StandUp/BalanceStand (0.32 m); the height tells them apart.
+UP = {"idle", "balance_stand", "pose", "locomotion", "locked_stand"}
 STAND_HEIGHT = 0.25          # body height above which the robot counts as standing
 LIE_HEIGHT = 0.15
-SETTLE_S = 1.2               # after standing up; the sim ignores Move for 1 s
+SETTLE_S = 2.0               # after standing up; the sim ignores Move for 1 s, and on the real
+                             # Go2 the first motion after stand_up did nothing 3 times of 3
+                             # (a quarter turn: 0.1 deg in 8.9 s) with 1.2 s
+WAKE_S = 1.5                 # a motion with no progress at all for this long: BalanceStand again
 STALE_S = 1.0                # no sportmodestate for this long -> not connected
 LIDAR_STALE_S = 0.5          # no cloud for this long -> no motion
 OBSTACLE_BAND = (0.05, 0.55) # height above the floor of what the body can hit (a
                              # table top higher up is not an obstacle)
 SELF_RADIUS = 0.15           # returns this close to the base are the robot itself
+MEM_HITS = 3                 # a cell counts once it was seen this often (a passer-by's legs are not)
+MEM_NEAR = 0.45              # m: nearer than this at the time, it is the live cloud's business
+                             # (and may be the robot's own legs)
+REMEMBER_S = 180.0           # obstacles that left the LiDAR's view are kept this long (odom clouds)
+REMEMBER_R = 3.0             # ... and used within this distance of the robot
+MEM_CELL = 0.05
+CLOUD_WINDOW = 0.6           # s of odom-frame clouds merged: one real L1 message covers only
+                             # part of the field of view (a step read "free" and then 0.53 m)
 
 TICK = 0.1                   # Move period, 10 Hz
 SPEED = {"forward": 0.5, "back": 0.3, "left": 0.25, "right": 0.25}   # m/s cruise
-MIN_SPEED = 0.1
-TURN_RATE = (0.25, 0.9)      # rad/s, min and max
-POS_TOL = 0.025              # m, a move is done this close to its target
-YAW_TOL = math.radians(1.5)
+MIN_SPEED = 0.15             # the real Go2 barely moves below ~0.1 m/s (measured 2026-11-12)
+TURN_RATE = (0.5, 1.0)       # rad/s, min and max: the real Go2 barely turns below ~0.3 rad/s
+                             # (2026-11-12: 20 deg turns stalled at 10 deg with a 0.25 floor)
+STALL_S = 0.8                # no progress for this long: raise the command (real robot deadband)
+CLOSE_ENOUGH = 0.85          # share of a move/turn that counts as done when time runs out
+MAX_FRAME = (1280, 720)       # frames larger than this are scaled down (the real camera: 1920x1080)
+POS_TOL = 0.04               # m, a move is done this close to its target
+YAW_TOL = math.radians(2.5)
 STOP_MARGIN = 0.25           # m from the body edge: closer than this, stop
 HOLD_S = 1.0                 # stale LiDAR: hold still this long waiting for a cloud, then give up
 DOWN_GRACE_S = 0.3           # "not standing" / state gap must last this long to end a motion
@@ -167,8 +184,20 @@ class FrameStore:
 
 class Go2Backend:
     def __init__(self, interface: str = "lo0", domain: int = 0, rpc_timeout: float = 3.0,
-                 lidar_mount: tuple = (0.19, 0.0, 0.06)):
+                 lidar_mount: tuple = (0.19, 0.0, 0.06), lidar_topic: str = "rt/utlidar/cloud",
+                 rear_blind: bool = False):
+        """lidar_topic: the sim's rt/utlidar/cloud is in a level sensor frame; on the real
+        Go2 that topic is in the tilted sensor frame, and rt/utlidar/cloud_deskewed (odom,
+        padded with (0, 0, 0) points) is the one to use."""
         self.interface = interface
+        # The real Go2's L1 sits under the head and sees nothing behind the body: "no points
+        # behind" is then "not seen", not "free" (2026-11-16: the robot walked 2.5 m backwards
+        # into a table it had seen 0.16 m ahead before turning round). With rear_blind the
+        # backend remembers what it saw (odom clouds) and gives it back once it is behind.
+        self.rear_blind = rear_blind
+        self._mem: dict[tuple[int, int], list] = {}   # cell -> [x, y, height, last seen, hits]
+        self._mem_lock = threading.Lock()
+        self.lidar_topic = lidar_topic
         self.domain = domain
         self.rpc_timeout = rpc_timeout
         self.lidar_mount = np.asarray(lidar_mount, dtype=np.float32)   # sensor in the base frame
@@ -181,6 +210,7 @@ class Go2Backend:
         self._sm_t = 0.0
         self._cloud = None
         self._cloud_t = 0.0
+        self._odom_clouds: deque = deque()   # (t, xyz in odom) of the last CLOUD_WINDOW s
         self.cloud_listeners = []          # fn(points xyz body frame, x, y, yaw_deg) per cloud
         self._started = False
 
@@ -191,7 +221,7 @@ class Go2Backend:
         ChannelFactoryInitialize(self.domain, self.interface)
         self._sub = ChannelSubscriber("rt/sportmodestate", SportModeState_)
         self._sub.Init(self._on_state, 10)
-        self._lidar_sub = ChannelSubscriber("rt/utlidar/cloud", PointCloud2_)
+        self._lidar_sub = ChannelSubscriber(self.lidar_topic, PointCloud2_)
         self._lidar_sub.Init(self._on_cloud, 2)
         self.sport = SportClient()
         self.sport.SetTimeout(self.rpc_timeout)
@@ -206,7 +236,15 @@ class Go2Backend:
         self._sm, self._sm_t = msg, time.monotonic()
 
     def _on_cloud(self, msg) -> None:
-        self._cloud, self._cloud_t = msg, time.monotonic()
+        now = time.monotonic()
+        if msg.header.frame_id == "odom":            # keep a short window: points stay put in odom
+            p = self._xyz(msg)
+            self._odom_clouds.append((now, p))
+            while self._odom_clouds and now - self._odom_clouds[0][0] > CLOUD_WINDOW:
+                self._odom_clouds.popleft()
+            if self.rear_blind and self._sm is not None:
+                self._remember(p, now)
+        self._cloud, self._cloud_t = msg, now
         if self.cloud_listeners and self._sm is not None:
             try:
                 pts, _ = self.obstacles(with_height=True)
@@ -263,16 +301,21 @@ class Go2Backend:
         m, t = self._cloud, self._cloud_t
         if m is None:
             return np.zeros((0, 3 if with_height else 2), dtype=np.float32), math.inf
-        raw = np.frombuffer(bytes(m.data), dtype=np.uint8).reshape(-1, m.point_step)
-        p = raw[:, 0:12].copy().view(np.float32).reshape(-1, 3)
-        p = p[np.isfinite(p).all(axis=1)]
         s = self.state()
         if m.header.frame_id == "odom":
+            window = list(self._odom_clouds)
+            p = np.concatenate([q for _, q in window]) if window else self._xyz(m)
             c, sn = math.cos(math.radians(s.yaw_deg)), math.sin(math.radians(s.yaw_deg))
             dx, dy = p[:, 0] - s.x, p[:, 1] - s.y
             xy = np.stack([c * dx + sn * dy, -sn * dx + c * dy], axis=1)
             z_floor = p[:, 2] - (self._sm.position[2] - s.body_height)
+            if self.rear_blind:
+                old = self._behind(s)
+                if len(old):
+                    xy = np.concatenate([xy, old[:, :2]])
+                    z_floor = np.concatenate([z_floor, old[:, 2]])
         else:
+            p = self._xyz(m)
             # Sensor -> base, then level it with the IMU's roll and pitch: a pitch of
             # one degree lifts the floor 5 cm at 3 m, enough to read as a wall.
             b = p + self.lidar_mount
@@ -289,6 +332,57 @@ class Go2Backend:
         if with_height:
             return np.column_stack([xy[keep], z_floor[keep]]), time.monotonic() - t
         return xy[keep], time.monotonic() - t
+
+    def _remember(self, p: np.ndarray, now: float) -> None:
+        """Keep the obstacle points of an odom cloud by 5 cm cell, with when they were seen."""
+        px, py = float(self._sm.position[0]), float(self._sm.position[1])
+        yaw = float(self._sm.imu_state.rpy[2])
+        h = p[:, 2] - (float(self._sm.position[2]) - float(self._sm.body_height))
+        far = np.hypot(p[:, 0] - px, p[:, 1] - py) > MEM_NEAR
+        q = p[(h > OBSTACLE_BAND[0]) & (h < OBSTACLE_BAND[1]) & far]
+        hq = q[:, 2] - (float(self._sm.position[2]) - float(self._sm.body_height))
+        cells = np.floor(q[:, :2] / MEM_CELL).astype(np.int32)
+        _, first = np.unique(cells, axis=0, return_index=True) if len(q) else (None, [])
+        with self._mem_lock:
+            # Where the body is now, nothing stands: forget it. Without this the robot was
+            # hemmed in by its own memory (a door leaf that had moved, a person's legs) and
+            # refused to turn or step back along the very way it had come (2026-11-16).
+            n = int(0.24 / MEM_CELL) + 1
+            for along in (-0.22, 0.0, 0.22):
+                cx, cy = px + along * math.cos(yaw), py + along * math.sin(yaw)
+                ci, cj = int(math.floor(cx / MEM_CELL)), int(math.floor(cy / MEM_CELL))
+                for i in range(ci - n, ci + n + 1):
+                    for j in range(cj - n, cj + n + 1):
+                        self._mem.pop((i, j), None)
+            for k in first:
+                key = (int(cells[k, 0]), int(cells[k, 1]))
+                old = self._mem.get(key)
+                self._mem[key] = [float(q[k, 0]), float(q[k, 1]), float(hq[k]), now, (old[4] + 1) if old else 1]
+            if len(self._mem) > 60000:
+                for key in [key for key, v in self._mem.items() if now - v[3] > REMEMBER_S or v[4] < MEM_HITS]:
+                    del self._mem[key]
+
+    def _behind(self, s: "RobotState") -> np.ndarray:
+        """Remembered obstacles that are now behind the body (where the LiDAR cannot see),
+        as body-frame x, y, height. What is in view is the live cloud's business."""
+        now = time.monotonic()
+        with self._mem_lock:
+            if not self._mem:
+                return np.zeros((0, 3), dtype=np.float32)
+            a = np.asarray(list(self._mem.values()), dtype=np.float32)
+        a = a[(now - a[:, 3] < REMEMBER_S) & (a[:, 4] >= MEM_HITS)]
+        c, sn = math.cos(math.radians(s.yaw_deg)), math.sin(math.radians(s.yaw_deg))
+        dx, dy = a[:, 0] - s.x, a[:, 1] - s.y
+        bx, by = c * dx + sn * dy, -sn * dx + c * dy
+        m = (bx < 0.0) & (np.hypot(bx, by) < REMEMBER_R)
+        return np.stack([bx[m], by[m], a[m, 2]], axis=1)
+
+    @staticmethod
+    def _xyz(m) -> np.ndarray:
+        raw = np.frombuffer(bytes(m.data), dtype=np.uint8).reshape(-1, m.point_step)
+        p = raw[:, 0:12].copy().view(np.float32).reshape(-1, 3)
+        p = p[np.isfinite(p).all(axis=1)]
+        return p[np.abs(p).sum(axis=1) > 1e-6]       # the real deskewed cloud pads with zeros
 
     def blocker(self, direction: str) -> str:
         """Where the nearest obstacle in the way is, for the journal."""
@@ -342,7 +436,7 @@ class Go2Backend:
         cancel = cancel or threading.Event()
         ux, uy = geo.DIRECTIONS[direction]
         vmax = SPEED[direction]
-        timeout_s = timeout_s or 2 * (distance / vmax + 1.0)
+        timeout_s = timeout_s or 2 * (distance / vmax + 1.0) + 2.0   # the real Go2 starts slower
         self._take_motion()
         t0 = time.monotonic()
         s0 = self.state()
@@ -351,6 +445,9 @@ class Go2Backend:
         nx, ny = -wy, wx                                             # its left normal
         res = None
         w = _Watch()
+        tol = max(POS_TOL, 0.05 * distance)          # 5 cm on a metre: no crawling to the last cm
+        floor, best, best_t = MIN_SPEED, 0.0, t0     # stall detection, as in turn()
+        woke = False
         try:
             while res is None:
                 s = self.state()
@@ -360,7 +457,7 @@ class Go2Backend:
                 left = distance - along
                 xy, age = self.obstacles()
                 w.see(s, age)
-                clear = geo.clearance(xy, direction) if age < LIDAR_STALE_S else None
+                clear = geo.clearance(xy, direction, geo.WATCH_SHRINK) if age < LIDAR_STALE_S else None
                 down, blind = w.down_for(s, now), w.blind_for(clear is None, now)
                 if cancel.is_set():
                     res = Motion("cancelled", "the request was cancelled")
@@ -369,10 +466,12 @@ class Go2Backend:
                 elif down > DOWN_GRACE_S:
                     res = Motion("error", f"robot not standing or its state lost for {down:.1f} s "
                                           f"({describe(s)})")
-                elif left < POS_TOL:
+                elif left < tol:
                     res = Motion("done", "reached the target")
                 elif now - t0 > timeout_s:
-                    res = Motion("timeout", f"not there after {timeout_s:.1f} s")
+                    res = (Motion("done", f"close enough: {along:.2f} of {distance:.2f} m")
+                           if along >= CLOSE_ENOUGH * distance
+                           else Motion("timeout", f"not there after {timeout_s:.1f} s"))
                 elif blind > HOLD_S:
                     res = Motion("error", f"no fresh LiDAR cloud for {blind:.1f} s "
                                           f"(the last one is {age:.2f} s old)")
@@ -384,8 +483,15 @@ class Go2Backend:
                     res = Motion("blocked", f"obstacle {clear:.2f} m ahead of the body"
                                             + self.blocker(direction))
                 else:
+                    if best == 0.0 and not woke and now - t0 > WAKE_S:
+                        woke = True                                    # commands ignored from the start:
+                        self.sport.BalanceStand()                      # the robot is not in a walking mode
+                    if along > best + 0.01:
+                        best, best_t = along, now
+                    elif now - best_t > STALL_S:                       # the real robot ignores a small
+                        floor, best_t = min(0.35, floor + 0.08), now   # speed: push a little harder
                     v = min(vmax, 1.2 * left + 0.05, 0.8 * (clear - stop_margin) + 0.05)
-                    v = max(v, MIN_SPEED)
+                    v = max(v, min(floor, vmax))
                     side = max(-0.15, min(0.15, -1.0 * off))          # back onto the line
                     yaw = math.radians(s.yaw_deg)
                     vyaw = max(-0.5, min(0.5, 1.5 * geo.wrap(yaw0 - yaw)))
@@ -406,13 +512,15 @@ class Go2Backend:
         """Turn in place by `degrees` (positive = left), closed loop on IMU yaw."""
         cancel = cancel or threading.Event()
         target = math.radians(degrees)
-        timeout_s = timeout_s or 2 * (abs(target) / TURN_RATE[1] * 1.5 + 1.0)
+        timeout_s = timeout_s or abs(target) / 0.4 * 1.5 + 3.0
         self._take_motion()
         t0 = time.monotonic()
         last = math.radians(self.state().yaw_deg)
         turned = 0.0                                                 # unwrapped
         res = None
         w = _Watch()
+        floor, best, best_t = TURN_RATE[0], 0.0, t0                  # stall detection
+        woke = False
         try:
             while res is None:
                 s = self.state()
@@ -433,13 +541,22 @@ class Go2Backend:
                 elif abs(err) < YAW_TOL:
                     res = Motion("done", "reached the heading")
                 elif now - t0 > timeout_s:
-                    res = Motion("timeout", f"not there after {timeout_s:.1f} s")
+                    res = (Motion("done", f"close enough: {math.degrees(turned):.0f} of {degrees:.0f} deg")
+                           if abs(turned) >= CLOSE_ENOUGH * abs(target)
+                           else Motion("timeout", f"not there after {timeout_s:.1f} s"))
                 elif down:
                     w.holds += 1
                     self._send_move(0.0, 0.0, 0.0)
                     time.sleep(TICK)
                 else:
-                    rate = max(TURN_RATE[0], min(TURN_RATE[1], 2.0 * abs(err)))
+                    if best == 0.0 and not woke and now - t0 > WAKE_S:
+                        woke = True
+                        self.sport.BalanceStand()
+                    if abs(turned) > best + math.radians(1.0):
+                        best, best_t = abs(turned), now
+                    elif now - best_t > STALL_S:                     # stuck in the deadband: push harder
+                        floor, best_t = min(TURN_RATE[1], floor + 0.15), now
+                    rate = max(floor, min(TURN_RATE[1], 2.5 * abs(err)))
                     self._send_move(0.0, 0.0, math.copysign(rate, err))
                     time.sleep(TICK)
         finally:
@@ -464,16 +581,34 @@ class Go2Backend:
         with self.motion:
             self._require_connected()
             self._check(self.sport.StandDown(), "StandDown")
-            return self._wait(lambda s: s.mode == "lying" and s.body_height < LIE_HEIGHT,
+            # The real Go2 (mcf firmware) stays in mode 0 ("idle") when it lies down; the
+            # height says it is down.
+            return self._wait(lambda s: s.mode in ("lying", "idle", "damping") and s.body_height < LIE_HEIGHT,
                               5.0, "lying down")
 
     # ---------------------------------------------------------------- camera
     def capture(self) -> Frame:
         s = self._require_connected()
         code, data = self.video.GetImageSample()
+        if code != 0:
+            # The real Go2's video RPC sometimes stops answering one client (SDK code 3104,
+            # timeout) while answering a fresh one at once: reconnect and ask again.
+            self.video = VideoClient()
+            self.video.SetTimeout(self.rpc_timeout)
+            self.video.Init()
+            code, data = self.video.GetImageSample()
         self._check(code, "GetImageSample")
         jpeg = bytes(data)
-        w, h = PILImage.open(io.BytesIO(jpeg)).size
+        im = PILImage.open(io.BytesIO(jpeg))
+        w, h = im.size
+        if w > MAX_FRAME[0] or h > MAX_FRAME[1]:
+            # The real front camera gives 1920x1080; Jev refuses that size ("Invalid image
+            # dimensions") and the agent needs no more: the sim's 1280x720.
+            im = im.convert("RGB")
+            im.thumbnail(MAX_FRAME)
+            buf = io.BytesIO()
+            im.save(buf, "JPEG", quality=85)
+            jpeg, (w, h) = buf.getvalue(), im.size
         f = Frame(uuid.uuid4().hex[:12], jpeg, w, h, time.time(), s.x, s.y, s.yaw_deg, s.body_height)
         self.frames.add(f)
         return f

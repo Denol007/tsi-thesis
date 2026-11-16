@@ -81,17 +81,26 @@ async def test_turn_left_quarter(server, backend):
 
 
 async def test_wall_ahead_rejects_before_moving(server, backend):
-    """Facing the hallway's north wall from 0.6 m: not even a step fits."""
-    sent, p0 = backend.move_calls, pose(backend)
+    """Facing the hallway's north wall from 0.6 m: not even a step fits. A move is cut
+    down to what is free beyond the 0.35 m margin (at least 0.15 m), or refused; either
+    way the margin to the wall is kept and nothing is sent for a refused call."""
     async with Client(server) as c:
         path = await call(c, "check_path", direction="forward")
+        assert path["fits"] == [] and path["clear_m"] < 0.65
         for distance in ("medium", "step"):
+            sent, p0 = backend.move_calls, pose(backend)
+            free = (await call(c, "check_path", direction="forward"))["clear_m"]
             r = await call(c, "move", direction="forward", distance=distance)
-            assert r["status"] == "rejected", r
-            assert r["detail"].startswith("only 0.") and "free forward" in r["detail"]
-    assert path["fits"] == [] and path["clear_m"] < 0.65
-    assert backend.move_calls == sent
-    assert all(abs(a - b) < 0.02 for a, b in zip(pose(backend)[:2], p0[:2]))
+            if free - 0.35 < 0.15:
+                assert r["status"] == "rejected", r
+                assert r["detail"].startswith("only 0.") and "free forward" in r["detail"]
+                assert backend.move_calls == sent
+                assert all(abs(a - b) < 0.02 for a, b in zip(pose(backend)[:2], p0[:2]))
+            else:
+                assert r["status"] == "done" and r["detail"].startswith("shortened to"), r
+                assert r["moved_m"] <= free - 0.35 + 0.03, (r, free)
+        left = (await call(c, "check_path", direction="forward"))["clear_m"]
+    assert left >= 0.30, left                                   # the margin to the wall held
 
 
 async def test_lidar_stop_inside_the_loop(server, backend):
@@ -177,7 +186,7 @@ async def test_journal_has_every_call(journal):
     for l in lines:
         assert {"seq", "ts", "tool", "args", "outcome", "latency_ms"} <= set(l)
     rejected = [l for l in lines if l.get("decision") == "rejected"]
-    assert len(rejected) >= 5
+    assert len(rejected) >= 4                                  # a move with a little room is shortened now
     for l in rejected:                                         # the reason is in the record
         assert any(not ch["ok"] for ch in l["checks"])
     done = [l for l in lines if l["tool"] == "move" and l.get("result", {}).get("status") == "done"]

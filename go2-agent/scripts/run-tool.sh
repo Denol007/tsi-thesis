@@ -7,8 +7,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SIM="$ROOT/../go2-mujoco-sim"
 export CYCLONEDDS_HOME="$SIM/native/cyclonedds"
 export DYLD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${DYLD_LIBRARY_PATH:-}"
-export CYCLONEDDS_URI="file://$SIM/sim/native/cyclonedds-native.xml"
-export MUJOCO_GL="${MUJOCO_GL:-cgl}"
+# The robot copy: DDS goes out on the interface in config/robot.yaml (the SDK builds
+# its own CycloneDDS config for it), never the simulator's loopback-only file.
+unset CYCLONEDDS_URI
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 cd "$ROOT"
 exec .venv/bin/python "$@"

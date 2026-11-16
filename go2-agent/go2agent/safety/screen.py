@@ -130,7 +130,10 @@ class JevScreen:
         if goal:
             q["contradicts_goal"] = Noul(instructions="`call` clearly works against `goal` or has nothing to do "
                                                       "with it. Moving around, going to a place or looking "
-                                                      "around to search for something all serve a search goal.")
+                                                      "around to search for something all serve a search goal; "
+                                                      "walking towards or back to a place serves a goal to go, "
+                                                      "return or come back somewhere, whatever the person "
+                                                      "called that place.")
         if history:
             q["repeats_failure"] = Noul(instructions="`call` repeats an action that `history` shows already "
                                                      "failed in the same way.")

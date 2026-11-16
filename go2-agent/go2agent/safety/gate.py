@@ -20,6 +20,7 @@ from .. import geometry as geo
 from ..world import World
 
 FOOTPRINT = 0.20       # m: the base must stay this far inside the apartment
+BACK_BLIND = 0.30      # m: the most the robot backs up when its LiDAR cannot see behind
 PATH_MARGIN = 0.35     # m: free space beyond the end of a move, from the body edge
 LIDAR_FRESH_S = 0.5
 
@@ -78,6 +79,7 @@ class SafetyGate:
         self.no_go = no_go or []      # [{"name", "x": [x0, x1], "y": [y0, y1]}]
         self.rate = rate or RateLimit()
         self.path_margin = path_margin
+        self.rear_blind = False       # set for the real Go2: its LiDAR does not see behind the body
 
     # -------------------------------------------------------------- geofence
     def _inside(self, x: float, y: float) -> bool:
@@ -157,6 +159,11 @@ class SafetyGate:
         tx, ty = geo.body_to_world(state.x, state.y, math.radians(state.yaw_deg),
                                    ux * distance, uy * distance)
         d.add("geofence", *self.geofence(state.x, state.y, tx, ty))
+        if self.rear_blind and direction == "back":
+            d.add("rear_blind", distance <= BACK_BLIND + 1e-6,
+                  f"a step back of {distance:.2f} m into space the LiDAR cannot see" if distance <= BACK_BLIND + 1e-6
+                  else f"the LiDAR does not see behind the robot: walking {distance:.1f} m backwards would be blind. "
+                       f"At most {BACK_BLIND:.1f} m back at a time; to go that way, turn round and walk forward")
         if d.add("lidar_fresh", lidar_age < LIDAR_FRESH_S,
                  "LiDAR cloud is fresh" if lidar_age < LIDAR_FRESH_S
                  else "no fresh LiDAR cloud; moving blind is not allowed"):
@@ -170,14 +177,28 @@ class SafetyGate:
         return self._rate(d, spend)
 
     def check_turn(self, state, obstacles: np.ndarray, lidar_age: float, busy: bool,
-                   spend: bool = True) -> Decision:
+                   spend: bool = True, degrees: float | None = None) -> Decision:
+        """degrees: the turn asked for (+ = left). With it the rule is what the body really
+        sweeps turning that far; without it (a full look around) the whole circle."""
         d = Decision()
         self._common(d, state, busy, need_standing=True)
         if d.add("lidar_fresh", lidar_age < LIDAR_FRESH_S,
                  "LiDAR cloud is fresh" if lidar_age < LIDAR_FRESH_S
                  else "no fresh LiDAR cloud; moving blind is not allowed"):
             room, p = geo.turn_margin(obstacles)
-            if room >= 0:
+            if room < 0 and degrees is not None:
+                fits, q = geo.turn_sweep(obstacles, degrees)
+                if fits:
+                    d.add("turn_clear", True, f"the body clears everything turning {abs(degrees):.0f} degrees "
+                                              f"(nearest thing {math.hypot(p[0], p[1]):.2f} m from the centre)")
+                else:
+                    side = "left" if q[1] > 0 else "right"
+                    where = "ahead" if q[0] > 0.1 else "behind" if q[0] < -0.1 else "beside"
+                    d.add("turn_clear", False,
+                          f"turning {abs(degrees):.0f} degrees {'left' if degrees > 0 else 'right'} the body "
+                          f"would touch something {math.hypot(q[0], q[1]):.2f} m away, {where} on the {side}. "
+                          f"Turn the other way, turn less, or step away from it first")
+            elif room >= 0:
                 d.add("turn_clear", True, f"{_m(room)} to spare turning in place")
             else:
                 low = obstacles.shape[1] > 2 and p[2] < geo.LOW_H

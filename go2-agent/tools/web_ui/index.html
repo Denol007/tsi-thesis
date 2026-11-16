@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GO2 // пульт оператора</title>
+<style>
+:root {
+  --bg: #04070a; --panel: #080d11; --line: #173026; --line2: #24493a;
+  --fg: #c9e9d6; --dim: #6f9482; --acc: #3dff94; --acc2: #1c8f55; --red: #ff3b30; --amber: #ffb020;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --sans: "Helvetica Neue", "Arial Narrow", Arial, system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--fg); font: 14px/1.45 var(--mono);
+  background-image: linear-gradient(rgba(61,255,148,.025) 1px, transparent 1px);
+  background-size: 100% 3px;
+  display: grid; grid-template-rows: auto auto minmax(0, 1fr); height: 100vh; overflow: hidden;
+}
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; background: transparent; border: 1px solid var(--line2); padding: 6px 12px;
+  text-transform: uppercase; letter-spacing: .08em; font-size: 12px; }
+button:hover:not(:disabled) { border-color: var(--acc); color: var(--acc); }
+button:disabled { opacity: .35; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 1px solid var(--acc); outline-offset: 2px; }
+.lbl { color: var(--dim); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
+
+/* ---------- top strip */
+#top { display: flex; align-items: stretch; border-bottom: 1px solid var(--line2); min-height: 64px; }
+#brand { padding: 10px 16px; border-right: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; }
+#brand b { color: var(--acc); font-size: 17px; letter-spacing: .18em; white-space: nowrap; }
+#brand span { color: var(--dim); font-size: 11px; letter-spacing: .1em; }
+#cells { display: flex; flex: 1; flex-wrap: wrap; }
+.cell { padding: 8px 14px; border-right: 1px solid var(--line); display: flex; flex-direction: column; justify-content: center; min-width: 96px; }
+.cell b { font-size: 15px; font-weight: 500; color: var(--fg); white-space: nowrap; }
+.cell.ok b { color: var(--acc); } .cell.bad b { color: var(--red); } .cell.warn b { color: var(--amber); }
+#rose { display: grid; grid-template: repeat(3, 17px) / 46px 22px 46px; align-items: center; justify-items: center;
+  font-size: 12px; padding: 4px 14px; border-right: 1px solid var(--line); }
+#rose i { font-style: normal; color: var(--fg); } #rose i.near { color: var(--red); } #rose i.mid { color: var(--amber); }
+#rose .bot { width: 12px; height: 16px; border: 1px solid var(--acc); border-top-width: 4px; }
+#stop { background: var(--red); border: 0; color: #fff; font: 700 22px var(--sans); letter-spacing: .14em;
+  padding: 0 34px; min-width: 150px; }
+#stop:hover { background: #ff5a50; color: #fff; }
+#stop:active { background: #b3211a; }
+
+/* ---------- alarm bar */
+#alarm { display: none; border-bottom: 1px solid var(--red); background: rgba(255,59,48,.10); animation: pulse 1.1s infinite; }
+#alarm.show { display: block; }
+@keyframes pulse { 50% { background: rgba(255,59,48,.22); } }
+.q { display: flex; gap: 16px; align-items: center; padding: 10px 16px; flex-wrap: wrap; }
+.q + .q { border-top: 1px solid rgba(255,59,48,.4); }
+.q .tag { color: var(--red); font-weight: 700; letter-spacing: .14em; }
+.q p { margin: 0; flex: 1 1 320px; font: 15px/1.4 var(--sans); color: #fff; }
+.q .left { color: var(--amber); min-width: 60px; text-align: right; }
+.q button { font-size: 14px; padding: 9px 20px; }
+.q .yes { border-color: var(--acc); color: var(--acc); } .q .yes:hover { background: var(--acc); color: #000; }
+.q .no { border-color: var(--red); color: var(--red); } .q .no:hover { background: var(--red); color: #fff; }
+.q input { flex: 1 1 200px; background: #000; border: 1px solid var(--line2); padding: 8px 10px; }
+
+/* ---------- main grid */
+/* The alarm bar is display:none most of the time; without explicit rows #main would
+   fall into its auto row and collapse to its content height. */
+#top { grid-row: 1; } #alarm { grid-row: 2; }
+#main { grid-row: 3; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(320px, .95fr);
+        grid-template-rows: minmax(0, 1fr); min-height: 0; height: 100%; }
+.panel { position: relative; border-right: 1px solid var(--line); min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.panel > header { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.panel > header .sp { flex: 1; }
+.panel > header button { padding: 3px 9px; font-size: 11px; }
+.panel > header button.on { border-color: var(--acc); color: var(--acc); }
+.brk::before, .brk::after { content: ""; position: absolute; width: 16px; height: 16px; border: 1px solid var(--acc); pointer-events: none; z-index: 3; }
+.brk::before { left: 5px; bottom: 5px; border-top: 0; border-right: 0; }
+.brk::after { right: 5px; top: 5px; border-bottom: 0; border-left: 0; }
+
+#mapwrap { position: relative; flex: 1; min-height: 240px; overflow: hidden; touch-action: none; cursor: grab; }
+#mapwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#mapnote { position: absolute; left: 0; right: 0; top: 42%; text-align: center; color: var(--amber); padding: 0 24px; pointer-events: none; }
+#maphud { position: absolute; left: 12px; top: 10px; color: var(--dim); font-size: 12px; pointer-events: none; line-height: 1.6; }
+#maphud b { color: var(--fg); font-weight: 500; }
+#legend { position: absolute; right: 30px; top: 10px; color: var(--dim); font-size: 11px; text-align: right; pointer-events: none; line-height: 1.7; }
+#legend i { display: inline-block; width: 9px; height: 9px; margin-left: 6px; vertical-align: -1px; }
+
+#eye { flex: 1; min-height: 180px; display: flex; align-items: center; justify-content: center; background: #000; position: relative; overflow: hidden; }
+#eye img { max-width: 100%; max-height: 100%; display: block; }
+#eye .none { color: var(--dim); }
+#thumbs { display: flex; gap: 4px; padding: 6px; border-top: 1px solid var(--line); min-height: 58px; }
+#thumbs img { height: 46px; flex: 1 1 0; min-width: 0; object-fit: cover; border: 1px solid var(--line); cursor: pointer; opacity: .7; }
+#thumbs img:hover, #thumbs img.cur { opacity: 1; border-color: var(--acc); }
+
+#log { flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 120px; }
+#log::-webkit-scrollbar { width: 6px; } #log::-webkit-scrollbar-thumb { background: var(--line2); }
+.m { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; }
+.m.you { color: #fff; } .m.you::before { content: "ОПЕРАТОР> "; color: var(--amber); }
+.m.agent { font: 15px/1.5 var(--sans); color: var(--fg); border-left: 2px solid var(--acc2); padding-left: 10px; }
+.m.sys { color: var(--dim); font-size: 12px; }
+.m.alert { color: var(--red); }
+details.t { margin: 0 0 4px; font-size: 12px; color: var(--dim); }
+details.t summary { cursor: pointer; list-style: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+details.t summary::-webkit-details-marker { display: none; }
+details.t summary::before { content: "▸ "; color: var(--acc2); }
+details.t[open] summary::before { content: "▾ "; }
+details.t summary b { color: var(--acc); font-weight: 500; }
+details.t.err summary b, details.t.err summary { color: var(--red); }
+details.t pre { margin: 4px 0 6px 14px; white-space: pre-wrap; word-break: break-word; color: var(--fg); max-height: 220px; overflow: auto; border-left: 1px solid var(--line); padding-left: 8px; }
+#work { color: var(--acc); padding: 0 12px 6px; display: none; }
+#work::after { content: "█"; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+#f { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line2); }
+#text { flex: 1; min-width: 0; background: #000; border: 1px solid var(--line2); padding: 9px 10px; font-size: 15px; }
+#text::placeholder { color: var(--dim); }
+#mic.on { background: var(--red); border-color: var(--red); color: #fff; }
+#send { border-color: var(--acc); color: var(--acc); }
+#bar2 { display: flex; gap: 6px; padding: 0 8px 8px; align-items: center; }
+#bar2 .sp { flex: 1; }
+#note { color: var(--amber); font-size: 12px; padding: 0 12px 6px; display: none; }
+
+@media (max-width: 1100px) {
+  body { height: auto; min-height: 100vh; overflow: auto; display: block; }
+  #main { grid-template-columns: minmax(0, 1fr); }
+  html, body { max-width: 100vw; overflow-x: hidden; }
+  #brand b { font-size: 15px; } #stop { min-width: 110px; padding: 0 18px; }
+  .cell b { font-size: 13px; }
+  .panel { border-right: 0; border-bottom: 1px solid var(--line2); }
+  #mapwrap { height: 56vh; flex: none; } #eye { height: 44vh; flex: none; } #log { height: 46vh; flex: none; }
+  #top { flex-wrap: wrap; position: sticky; top: 0; background: var(--bg); z-index: 10; }
+  #brand { flex: 1; } #stop { min-height: 56px; }
+  #cells { order: 3; flex-basis: 100%; border-top: 1px solid var(--line); }
+  .cell { min-width: 0; flex: 1 1 30%; padding: 6px 10px; } #rose { flex: 1 1 30%; }
+}
+@media (prefers-reduced-motion: reduce) { #alarm, #work::after { animation: none; } }
+</style>
+</head>
+<body>
+<div id="top">
+  <div id="brand"><b>GO2 // ПУЛЬТ</b><span id="model">агент запускается…</span></div>
+  <div id="cells">
+    <div class="cell" id="c-link"><span class="lbl">связь</span><b>—</b></div>
+    <div class="cell" id="c-state"><span class="lbl">робот</span><b>—</b></div>
+    <div class="cell" id="c-pos"><span class="lbl">x / y / курс</span><b>—</b></div>
+    <div class="cell" id="c-place"><span class="lbl">место</span><b>—</b></div>
+    <div id="rose" title="Свободное место вокруг корпуса, метры">
+      <span></span><i id="r-f">—</i><span></span>
+      <i id="r-l">—</i><span class="bot"></span><i id="r-r">—</i>
+      <span></span><i id="r-b">—</i><span></span>
+    </div>
+    <div class="cell" id="c-desk"><span class="lbl">подтверждения</span><b>—</b></div>
+  </div>
+  <button id="stop" title="Остановить робота сразу">СТОП</button>
+</div>
+
+<div id="alarm"><div id="qs"></div></div>
+
+<div id="main">
+  <section class="panel">
+    <header><span class="lbl">карта LiDAR</span><span class="sp"></span>
+      <button id="follow" class="on" title="Держать робота в центре">следовать</button>
+      <button id="fit" title="Показать всю карту">вписать</button></header>
+    <div id="mapwrap" class="brk">
+      <canvas id="base"></canvas><canvas id="over"></canvas>
+      <div id="maphud"></div>
+      <div id="legend">сейчас<i style="background:#3dff94"></i><br>накоплено<i style="background:#1c6f48"></i><br>низкое<i style="background:#ffb020"></i><br>след<i style="background:#5aa7ff"></i></div>
+      <div id="mapnote"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header><span class="lbl">камера // Jev</span><span class="sp"></span><span class="lbl" id="framecap"></span></header>
+    <div id="eye" class="brk"><span class="none">кадров пока нет</span></div>
+    <div id="thumbs"></div>
+  </section>
+
+  <section class="panel" style="border-right:0">
+    <header><span class="lbl">журнал миссии</span><span class="sp"></span>
+      <button id="mute" class="on" title="Озвучивать ответы агента">голос</button></header>
+    <div id="log"><p class="m sys">Подключение к агенту…</p></div>
+    <div id="work">агент работает </div>
+    <div id="note"></div>
+    <form id="f" autocomplete="off">
+      <input id="text" placeholder="Задание или команда роботу" aria-label="Сообщение роботу">
+      <button type="button" id="mic" title="Держи и говори; отпусти — отправится. Слово «стоп» останавливает робота">микрофон</button>
+      <button id="send">отправить</button>
+    </form>
+    <div id="bar2"><span class="lbl" id="hint">Enter — отправить</span><span class="sp"></span>
+      <button type="button" id="interrupt" style="display:none">прервать агента</button></div>
+  </section>
+</div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let robotVoice = false;
+let after = -1, pinned = null, lastFrame = null, muted = false, started = false;
+const tools = {};
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+function add(node) { const log = $("log"); const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 90; log.appendChild(node); if (stick) log.scrollTop = log.scrollHeight; }
+function sys(text, alert) { add(el("p", "m sys" + (alert ? " alert" : ""), text)); }
+
+// While the robot talks, the microphone must not listen: it heard the robot's own answer
+// through the speaker and sent it back as an order (2026-11-16).
+let deafUntil = 0, micOff = null;
+function robotSpeaks(text) {
+  if (!started) return;                                   // history replayed on page load
+  deafUntil = Math.max(deafUntil, Date.now()) + 1500 + (text || "").length * 80;   // ~12 chars a second
+  if (micOff) micOff();
+}
+
+function speak(text) {
+  if (muted || robotVoice || !("speechSynthesis" in window) || !text) return;   // the robot itself speaks
+  const u = new SpeechSynthesisUtterance(text.replace(/[*_`#]/g, "")); u.lang = "ru-RU";
+  speechSynthesis.cancel(); speechSynthesis.speak(u);
+}
+
+function show(e) {
+  if (e.kind === "ready") { if (!started) { $("log").innerHTML = ""; started = true; } sys("Агент на связи." + (e.explore ? " Режим «с нуля»: без карты и памяти." : "")); }
+  else if (e.kind === "you") add(el("p", "m you", e.text));
+  else if (e.kind === "say") { add(el("p", "m agent", e.text.trim())); robotSpeaks(e.text); }
+  else if (e.kind === "call") {
+    const d = el("details", "t"), s = el("summary");
+    s.appendChild(el("b", null, e.tool)); s.appendChild(document.createTextNode("(" + JSON.stringify(e.input).slice(1, -1).slice(0, 70) + ") …"));
+    d.appendChild(s); d.appendChild(el("pre", null, JSON.stringify(e.input, null, 1))); tools[e.id] = d; add(d);
+  } else if (e.kind === "result") {
+    const d = tools[e.id];
+    if (d) {
+      const s = d.querySelector("summary"), t = String(e.text || "");
+      let brief = t; try { const j = JSON.parse(t); brief = j.status ? j.status + (j.detail ? ": " + j.detail : "") : t; } catch (x) {}
+      s.lastChild.textContent = s.lastChild.textContent.replace(/ …$/, "") + " → " + (e.is_error ? "ОШИБКА " : "") + brief.slice(0, 90) + "  [" + e.seconds + " с]";
+      if (e.is_error) d.classList.add("err");
+      d.appendChild(el("pre", null, t));
+    }
+  } else if (e.kind === "turn_end") {
+    const cost = e.cost_usd != null ? " · ~$" + Number(e.cost_usd).toFixed(3) : "";
+    sys("— " + e.tool_calls + " вызовов · " + e.duration_s + " с" + cost + (e.interrupted ? " · прервано" : ""));
+    if (e.errors && e.errors.length) sys("Ошибки: " + e.errors.join("; "), true);
+    if (!e.interrupted) speak(e.final_text);
+  } else if (e.kind === "question") speak(e.qkind === "approve" ? "Нужно подтверждение" : "Робот спрашивает");
+  else if (e.kind === "answer") sys("Оператор: " + (e.qkind === "approve" ? (e.value ? "РАЗРЕШЕНО" : "НЕ РАЗРЕШЕНО") : "«" + e.value + "»") + (e.ok ? "" : " (ответ опоздал)") + " — " + e.message.slice(0, 110));
+  else if (e.kind === "stop") sys("СТОП (" + e.how + ")", true);
+  else if (e.kind === "interrupt") sys("Агент прерван");
+  else if (e.kind === "error") sys("Ошибка агента: " + e.text, true);
+}
+
+function cell(id, text, cls) { const c = $(id); c.querySelector("b").textContent = text; c.className = "cell" + (cls ? " " + cls : ""); }
+function rose(id, v) { const n = $(id); if (v === undefined) { n.textContent = "—"; n.className = ""; return; }
+  if (v === "?") { n.textContent = "нет"; n.className = "near"; return; }
+  n.textContent = v == null ? ">5" : Number(v).toFixed(2); n.className = v == null ? "" : v < 0.4 ? "near" : v < 1.0 ? "mid" : ""; }
+
+function questions(list) {
+  const box = $("qs"); $("alarm").classList.toggle("show", list.length > 0);
+  const have = new Set(list.map(q => q.id));
+  for (const n of Array.from(box.children)) if (!have.has(n.dataset.id)) n.remove();
+  for (const q of list) {
+    let n = box.querySelector('[data-id="' + q.id + '"]');
+    if (!n) {
+      n = el("div", "q"); n.dataset.id = q.id;
+      n.appendChild(el("span", "tag", q.kind === "approve" ? "ТРЕБУЕТСЯ ПОДТВЕРЖДЕНИЕ" : "ВОПРОС РОБОТА"));
+      n.appendChild(el("p", null, q.message));
+      if (q.kind === "approve") {
+        const y = el("button", "yes", "Разрешить"), no = el("button", "no", "Нет");
+        y.onclick = () => answer(q.id, {approve: true}); no.onclick = () => answer(q.id, {approve: false});
+        n.append(y, no);
+      } else {
+        const inp = el("input"), ok = el("button", "yes", "Ответить");
+        inp.placeholder = "Ответ оператора"; inp.setAttribute("aria-label", "Ответ оператора");
+        ok.onclick = () => answer(q.id, {answer: inp.value}); inp.onkeydown = ev => { if (ev.key === "Enter") ok.click(); };
+        n.append(inp, ok);
+      }
+      n.appendChild(el("span", "left")); box.appendChild(n);
+    }
+    n.querySelector(".left").textContent = q.left_s + " с";
+  }
+}
+
+function frames(list) {
+  if (!list.length) return;
+  const cur = pinned && list.includes(pinned) ? pinned : list[0];
+  if (cur !== lastFrame) {
+    lastFrame = cur;
+    const img = new Image(); img.src = "/live/" + cur; img.alt = "кадр с камеры робота";
+    const big = $("eye"); big.innerHTML = ""; big.appendChild(img);
+  }
+  $("framecap").textContent = pinned && list.includes(pinned) ? "архивный кадр" : "последний кадр";
+  const t = $("thumbs"), key = list.join(",") + "|" + cur;
+  if (t.dataset.key !== key) {
+    t.dataset.key = key; t.innerHTML = "";
+    list.forEach((name, i) => { const im = new Image(); im.src = "/live/" + name; im.alt = "кадр " + (i + 1);
+      if (name === cur) im.className = "cur";
+      im.onclick = () => { pinned = i === 0 ? null : name; lastFrame = null; }; t.appendChild(im); });
+  }
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
+  return r.json();
+}
+async function answer(id, body) { await post("/api/answer", Object.assign({id}, body)); }
+async function send(text) {
+  text = (text || "").trim(); if (!text) return;
+  const r = await post("/api/say", {text});
+  if (!r.ok) sys("Не отправлено: " + (r.error || "ошибка"), true); else $("text").value = "";
+}
+async function stop() { if ("speechSynthesis" in window) speechSynthesis.cancel(); await post("/api/stop"); }
+
+async function tick() {
+  try {
+    const s = await (await fetch("/api/state?after=" + after)).json();
+    for (const e of s.events) { show(e); after = e.n; }
+    $("work").style.display = s.busy ? "block" : "none"; $("interrupt").style.display = s.busy ? "" : "none"; $("send").disabled = s.busy;
+    robotVoice = !!(s.info && s.info.robot_voice);
+    if (s.info && s.info.model) $("model").textContent = s.info.model + " · " + (s.info.mode === "stdio" ? "stdio" : "сервер на роботе") + (s.info.explore ? " · с нуля" : "");
+    const st = s.status;
+    if (st) {
+      cell("c-link", st.connected ? "ЕСТЬ" : "НЕТ", st.connected ? "ok" : "bad");
+      cell("c-state", st.standing ? "СТОИТ" : "ЛЕЖИТ", st.standing ? "ok" : "warn");
+      cell("c-pos", st.x.toFixed(2) + " / " + st.y.toFixed(2) + " / " + Math.round(st.yaw_deg) + "°");
+      cell("c-place", st.at_place || st.room || "—");
+    } else { cell("c-link", s.info && s.info.mode === "stdio" ? "STDIO" : "…", "warn"); cell("c-state", "—"); cell("c-pos", "—"); cell("c-place", "—"); }
+    const f = s.free || {}; rose("r-f", f.forward); rose("r-l", f.left); rose("r-r", f.right); rose("r-b", f.back);
+    cell("c-desk", s.desk === "attached" ? "ПУЛЬТ" : s.desk === "waiting" ? "НЕТ СВЯЗИ" : "ВЫКЛ", s.desk === "attached" ? "ok" : "bad");
+    const note = $("note"); note.style.display = s.status_note ? "block" : "none"; note.textContent = s.status_note || "";
+    questions(s.pending || []); frames(s.frames || []);
+  } catch (e) { cell("c-link", "СТРАНИЦА БЕЗ СВЯЗИ", "bad"); }
+  setTimeout(tick, 500);
+}
+
+$("f").onsubmit = ev => { ev.preventDefault(); send($("text").value); };
+$("stop").onclick = stop;
+$("interrupt").onclick = () => post("/api/interrupt");
+$("mute").onclick = () => { muted = !muted; $("mute").classList.toggle("on", !muted); $("mute").textContent = muted ? "без голоса" : "голос"; if (muted && "speechSynthesis" in window) speechSynthesis.cancel(); };
+
+// Voice in: hold the button, speak, release to send. Chrome, Edge and Safari have it; Firefox does not.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) { $("mic").disabled = true; $("mic").title = "Этот браузер не распознаёт речь (работает в Chrome, Edge, Safari)"; $("hint").textContent = "голосовой ввод: только Chrome, Edge, Safari"; }
+else {
+  // Click to start, click again to stop and send (holding a button proved fragile: the
+  // recogniser can end by itself on a pause, and a pointer leaving the button cut it off).
+  let rec = null, heard = "", on = false;
+  const WHY = { "not-allowed": "браузеру не разрешён микрофон: значок замка в адресной строке → Микрофон → Разрешить",
+                "service-not-allowed": "распознавание речи запрещено в настройках браузера",
+                "network": "распознаванию нужен интернет, а он недоступен",
+                "no-speech": "ничего не услышал", "audio-capture": "микрофон не найден",
+                "aborted": "" };
+  const done = () => {
+    on = false; $("mic").classList.remove("on"); $("mic").textContent = "микрофон";
+    const t = heard.trim(); heard = "";
+    if (t) send(t);
+  };
+  micOff = () => { if (on) { heard = ""; $("text").value = ""; try { rec.abort(); } catch (e) { done(); } } };
+  const begin = () => {
+    if (Date.now() < deafUntil) { sys("Подожди, я ещё говорю", true); return; }
+    heard = "";
+    rec = new SR(); rec.lang = "ru-RU"; rec.interimResults = true; rec.continuous = true;
+    rec.onresult = ev => {
+      if (Date.now() < deafUntil) return;                   // that is the robot's own voice
+      heard = Array.from(ev.results).map(r => r[0].transcript).join(" ").trim(); $("text").value = heard;
+      if (/(^|\s)стоп(\s|$|[.!,])/i.test(heard)) { stop(); heard = ""; $("text").value = ""; }
+    };
+    rec.onerror = ev => { const w = ev.error in WHY ? WHY[ev.error] : ev.error; if (w) sys("Микрофон: " + w, true); };
+    rec.onend = done;
+    try { rec.start(); on = true; $("mic").classList.add("on"); $("mic").textContent = "слушаю · нажми ещё раз"; }
+    catch (e) { sys("Микрофон: " + e.message, true); on = false; }
+  };
+  $("mic").title = "Нажми и говори; нажми ещё раз — отправится. Слово «стоп» останавливает робота";
+  $("mic").addEventListener("click", ev => { ev.preventDefault(); if (on) { try { rec.stop(); } catch (e) { done(); } } else begin(); });
+}
+
+// ------------------------------------------------------------------ the map
+const M = { cells: new Map(), cell: 0.05, since: 0, pose: null, points: [], places: [], trail: [], objects: [],
+            age: null, scans: 0, total: 0, note: "", scale: 60, cx: 0, cy: 0, follow: true, dirty: true, fitted: false, sweep: 0, sig: "" };
+const base = $("base"), over = $("over"), wrap = $("mapwrap");
+let W = 0, H = 0, DPR = 1;
+function resize() {
+  DPR = window.devicePixelRatio || 1; W = wrap.clientWidth; H = wrap.clientHeight;
+  for (const c of [base, over]) { c.width = Math.max(1, W * DPR); c.height = Math.max(1, H * DPR); }
+  M.dirty = true;
+}
+new ResizeObserver(resize).observe(wrap);
+const sx = x => (x - M.cx) * M.scale + W / 2, sy = y => H / 2 - (y - M.cy) * M.scale;
+
+function fit() {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  const inc = (x, y) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); };
+  for (const k of M.cells.keys()) { const c = k.indexOf(","); inc(+k.slice(0, c) * M.cell, +k.slice(c + 1) * M.cell); }
+  for (const p of M.trail) inc(p[0], p[1]);
+  if (M.pose) inc(M.pose.x, M.pose.y);
+  if (x0 === Infinity) return;
+  const w = Math.max(x1 - x0, 2), h = Math.max(y1 - y0, 2);
+  M.scale = Math.max(8, Math.min(220, Math.min((W - 60) / w, (H - 60) / h)));
+  M.cx = (x0 + x1) / 2; M.cy = (y0 + y1) / 2; M.dirty = true;
+}
+
+function drawBase() {
+  const g = base.getContext("2d"); g.setTransform(DPR, 0, 0, DPR, 0, 0); g.clearRect(0, 0, W, H);
+  const step = M.scale >= 40 ? 1 : M.scale >= 16 ? 2 : 5;                 // metre grid
+  g.lineWidth = 1; g.strokeStyle = "rgba(61,255,148,.07)"; g.beginPath();
+  const gx0 = Math.floor((M.cx - W / 2 / M.scale) / step) * step, gy0 = Math.floor((M.cy - H / 2 / M.scale) / step) * step;
+  for (let x = gx0; sx(x) < W; x += step) { g.moveTo(Math.round(sx(x)) + .5, 0); g.lineTo(Math.round(sx(x)) + .5, H); }
+  for (let y = gy0; sy(y) > 0; y += step) { g.moveTo(0, Math.round(sy(y)) + .5); g.lineTo(W, Math.round(sy(y)) + .5); }
+  g.stroke();
+  const s = Math.max(1.5, M.cell * M.scale);                              // accumulated cells
+  for (const [k, v] of M.cells) {
+    const c = k.indexOf(","), x = sx(+k.slice(0, c) * M.cell), y = sy(+k.slice(c + 1) * M.cell);
+    if (x < -s || y < -s || x > W + s || y > H + s) continue;
+    const a = Math.min(.85, .22 + v[0] * .07);
+    g.fillStyle = v[1] < 0.15 ? "rgba(255,176,32," + (a * .8) + ")" : "rgba(40,170,105," + a + ")";
+    g.fillRect(x, y - s, s, s);
+  }
+  if (M.trail.length > 1) { g.strokeStyle = "rgba(90,167,255,.75)"; g.lineWidth = 1.5; g.setLineDash([5, 4]); g.beginPath();
+    M.trail.forEach((p, i) => i ? g.lineTo(sx(p[0]), sy(p[1])) : g.moveTo(sx(p[0]), sy(p[1]))); g.stroke(); g.setLineDash([]); }
+  g.font = "12px ui-monospace, Menlo, monospace"; g.textBaseline = "middle";
+  for (const p of M.places) { const x = sx(p.x), y = sy(p.y);
+    g.strokeStyle = "#fff"; g.lineWidth = 1; g.strokeRect(x - 5.5, y - 5.5, 11, 11); g.beginPath(); g.moveTo(x - 9, y); g.lineTo(x + 9, y); g.moveTo(x, y - 9); g.lineTo(x, y + 9); g.stroke();
+    g.fillStyle = "#fff"; g.fillText(String(p.name).toUpperCase(), x + 12, y - 10); }
+  for (const o of M.objects) { const x = sx(o.x), y = sy(o.y);
+    g.strokeStyle = "#ff5ad1"; g.lineWidth = 1.5; g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x + 6, y); g.lineTo(x, y + 6); g.lineTo(x - 6, y); g.closePath(); g.stroke();
+    g.fillStyle = "#ff8fe0"; g.fillText(String(o.what), x + 10, y + 10); }
+  const nice = [0.25, 0.5, 1, 2, 5, 10, 20]; let L = nice[0]; for (const n of nice) if (n * M.scale <= 140) L = n;   // scale bar
+  const bx = 34, by = H - 26; g.strokeStyle = "#c9e9d6"; g.lineWidth = 1; g.beginPath();
+  g.moveTo(bx + .5, by - 5); g.lineTo(bx + .5, by + .5); g.lineTo(bx + L * M.scale + .5, by + .5); g.lineTo(bx + L * M.scale + .5, by - 5); g.stroke();
+  g.fillStyle = "#c9e9d6"; g.textBaseline = "bottom"; g.fillText(L + " м", bx + 4, by - 3);
+}
+
+function drawOver(t) {
+  const g = over.getContext("2d"); g.setTransform(DPR, 0, 0, DPR, 0, 0); g.clearRect(0, 0, W, H);
+  const p = M.pose; if (!p) return;
+  const fresh = M.age != null && M.age < 2.0;
+  const px = sx(p.x), py = sy(p.y), yaw = p.yaw_deg * Math.PI / 180;
+  const s = Math.max(2, M.cell * M.scale);                                // live scan
+  for (const q of M.points) { const x = sx(q[0]), y = sy(q[1]); if (x < 0 || y < 0 || x > W || y > H) continue;
+    g.fillStyle = q[2] < 0.15 ? "#ffb020" : fresh ? "#3dff94" : "#2a9a63"; g.fillRect(x - s / 2, y - s / 2, s, s); }
+  if (fresh) M.sweep = (t / 1000 * 1.6) % (2 * Math.PI);                  // the sweep turns only while scans arrive
+  const R = 6 * M.scale;
+  if (fresh && g.createConicGradient) {
+    const grad = g.createConicGradient(-M.sweep, px, py);
+    grad.addColorStop(0, "rgba(61,255,148,.22)"); grad.addColorStop(.12, "rgba(61,255,148,0)"); grad.addColorStop(1, "rgba(61,255,148,0)");
+    g.fillStyle = grad; g.beginPath(); g.arc(px, py, R, 0, 2 * Math.PI); g.fill();
+  }
+  g.strokeStyle = "rgba(61,255,148,.18)"; g.lineWidth = 1;
+  for (const r of [2, 4, 6]) { g.beginPath(); g.arc(px, py, r * M.scale, 0, 2 * Math.PI); g.stroke(); }
+  g.fillStyle = "rgba(255,255,255,.06)"; g.strokeStyle = "rgba(255,255,255,.35)"; g.beginPath(); g.moveTo(px, py);   // camera wedge
+  g.arc(px, py, 2.5 * M.scale, -yaw - Math.PI / 4, -yaw + Math.PI / 4); g.closePath(); g.fill(); g.stroke();
+  g.save(); g.translate(px, py); g.rotate(-yaw);                          // the robot, nose forward
+  const bl = Math.max(14, .70 * M.scale), bw = Math.max(7, .31 * M.scale);
+  g.fillStyle = p.standing ? "#3dff94" : "#ffb020"; g.strokeStyle = "#000"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(bl / 2, 0); g.lineTo(bl / 4, -bw / 2); g.lineTo(-bl / 2, -bw / 2); g.lineTo(-bl / 2, bw / 2); g.lineTo(bl / 4, bw / 2); g.closePath(); g.fill(); g.stroke();
+  g.restore();
+}
+
+function hud() {
+  $("maphud").innerHTML = "ячеек <b>" + M.total + "</b> · сканов <b>" + M.scans + "</b><br>" +
+    "скан <b>" + (M.age == null ? "—" : M.age.toFixed(1) + " с") + "</b> · точек <b>" + M.points.length + "</b><br>" +
+    "масштаб <b>" + Math.round(M.scale) + " px/м</b>";
+  $("mapnote").textContent = M.note && !M.points.length && !M.total ? M.note : "";
+}
+
+async function mapTick() {
+  try {
+    const d = await (await fetch("/api/map?since=" + M.since)).json();
+    M.cell = d.cell; M.since = d.now - 0.2;
+    for (const c of d.cells) M.cells.set(c[0] + "," + c[1], [c[2], c[3]]);
+    if (d.cells.length) M.dirty = true;
+    const sig = JSON.stringify([d.trail.length, d.places, d.objects.length]);
+    if (sig !== M.sig) { M.sig = sig; M.dirty = true; }
+    M.pose = d.pose; M.points = d.points; M.places = d.places; M.trail = d.trail; M.objects = d.objects;
+    M.age = d.scan_age_s; M.scans = d.scans; M.total = d.total_cells; M.note = d.note;
+    if (!M.fitted && M.pose && (M.total || M.points.length)) { fit(); M.fitted = true; if (M.follow) { M.scale = Math.max(M.scale, 48); M.cx = M.pose.x; M.cy = M.pose.y; } }
+    if (M.follow && M.pose && (Math.abs(M.cx - M.pose.x) > 0.02 || Math.abs(M.cy - M.pose.y) > 0.02)) { M.cx = M.pose.x; M.cy = M.pose.y; M.dirty = true; }
+    hud();
+  } catch (e) { M.note = "страница не получает карту"; hud(); }
+  setTimeout(mapTick, 500);
+}
+function frame(t) { if (M.dirty) { drawBase(); M.dirty = false; } drawOver(t); requestAnimationFrame(frame); }
+
+const ptr = new Map(); let pinch = 0;                                     // pan, zoom, pinch
+wrap.addEventListener("pointerdown", ev => { wrap.setPointerCapture(ev.pointerId); ptr.set(ev.pointerId, [ev.clientX, ev.clientY]); wrap.style.cursor = "grabbing"; });
+wrap.addEventListener("pointermove", ev => {
+  if (!ptr.has(ev.pointerId)) return;
+  const prev = ptr.get(ev.pointerId); ptr.set(ev.pointerId, [ev.clientX, ev.clientY]);
+  if (ptr.size === 1) { M.cx -= (ev.clientX - prev[0]) / M.scale; M.cy += (ev.clientY - prev[1]) / M.scale; setFollow(false); M.dirty = true; }
+  else if (ptr.size === 2) { const [a, b] = Array.from(ptr.values()), d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (pinch) { M.scale = Math.max(8, Math.min(300, M.scale * d / pinch)); M.dirty = true; } pinch = d; }
+});
+const up = ev => { ptr.delete(ev.pointerId); pinch = 0; wrap.style.cursor = "grab"; };
+wrap.addEventListener("pointerup", up); wrap.addEventListener("pointercancel", up);
+wrap.addEventListener("wheel", ev => { ev.preventDefault();
+  const r = wrap.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const wx = (mx - W / 2) / M.scale + M.cx, wy = (H / 2 - my) / M.scale + M.cy;
+  M.scale = Math.max(8, Math.min(300, M.scale * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  if (!M.follow) { M.cx = wx - (mx - W / 2) / M.scale; M.cy = wy - (H / 2 - my) / M.scale; }
+  M.dirty = true; }, {passive: false});
+function setFollow(v) { M.follow = v; $("follow").classList.toggle("on", v); if (v && M.pose) { M.cx = M.pose.x; M.cy = M.pose.y; M.dirty = true; } }
+$("follow").onclick = () => setFollow(!M.follow);
+$("fit").onclick = () => { setFollow(false); fit(); };
+
+resize(); tick(); mapTick(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
