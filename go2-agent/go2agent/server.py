@@ -1679,7 +1679,12 @@ def main() -> None:
         except Exception as e:      # no Qdrant running, no CLIP: the rest works without it
             print(f"[go2-mcp] visual memory off: {type(e).__name__}: {e}", flush=True)
     live = Live((base / cfg["live_dir"]).resolve()) if cfg.get("live_dir") else None
-    server = build_server(backend, agent_world, gate, journal, vision=vj.make(vcfg), ontology=vcfg.get("ontology"),
+    if vcfg.get("judge") == "oracle":          # simulation only: perception from the ground truth
+        from .eval.oracle import OracleVision
+        vision = OracleVision((base / vcfg["groundtruth"]).resolve(), world)
+    else:
+        vision = vj.make(vcfg)
+    server = build_server(backend, agent_world, gate, journal, vision=vision, ontology=vcfg.get("ontology"),
                           screen=screen, memory=memory, recall=recall, visual=visual, live=live,
                           desk=operator_desk.start(cfg.get("operator")))
     if a.http:

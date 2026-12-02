@@ -141,7 +141,7 @@ def options(model: str, config: Path, run_dir: Path, effort: str, max_turns: int
             max_budget_usd: float | None, hooks: dict, server_url: str | None = None) -> ClaudeAgentOptions:
     """server_url: a go2-mcp already running elsewhere (on the robot, over Streamable
     HTTP); otherwise the server is started here over stdio with `config`."""
-    env = {k: os.environ[k] for k in ("TYPESAFE_API_KEY",) if k in os.environ}
+    env = {k: os.environ[k] for k in ("TYPESAFE_API_KEY", "GO2_DDS_URI") if k in os.environ}
     server = ({"type": "http", "url": server_url} if server_url else
               {"type": "stdio", "command": str(ROOT / "scripts" / "run-mcp.sh"),
                "args": ["--config", str(config)], "env": env})

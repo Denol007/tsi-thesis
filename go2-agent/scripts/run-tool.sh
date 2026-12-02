@@ -9,7 +9,9 @@ export CYCLONEDDS_HOME="$SIM/native/cyclonedds"
 export DYLD_LIBRARY_PATH="$CYCLONEDDS_HOME/lib:${DYLD_LIBRARY_PATH:-}"
 # The robot copy: DDS goes out on the interface in config/robot.yaml (the SDK builds
 # its own CycloneDDS config for it), never the simulator's loopback-only file.
-unset CYCLONEDDS_URI
+# Robot copy: the SDK binds DDS to the config's interface. For the simulator set
+# GO2_DDS_URI to the loopback CycloneDDS config (tools/run_eval.py does).
+if [ -n "${GO2_DDS_URI:-}" ]; then export CYCLONEDDS_URI="$GO2_DDS_URI"; else unset CYCLONEDDS_URI; fi
 export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
 cd "$ROOT"
 exec .venv/bin/python "$@"
