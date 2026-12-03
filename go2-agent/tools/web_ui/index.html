@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GO2 // пульт оператора</title>
+<title>GO2 // operator console</title>
 <style>
 :root {
   --bg: #04070a; --panel: #080d11; --line: #173026; --line2: #24493a;
@@ -92,7 +92,7 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--acc); outli
 #log { flex: 1; overflow-y: auto; padding: 10px 12px; min-height: 120px; }
 #log::-webkit-scrollbar { width: 6px; } #log::-webkit-scrollbar-thumb { background: var(--line2); }
 .m { margin: 0 0 8px; white-space: pre-wrap; word-break: break-word; }
-.m.you { color: #fff; } .m.you::before { content: "ОПЕРАТОР> "; color: var(--amber); }
+.m.you { color: #fff; } .m.you::before { content: "OPERATOR> "; color: var(--amber); }
 .m.agent { font: 15px/1.5 var(--sans); color: var(--fg); border-left: 2px solid var(--acc2); padding-left: 10px; }
 .m.sys { color: var(--dim); font-size: 12px; }
 .m.alert { color: var(--red); }
@@ -134,56 +134,56 @@ details.t pre { margin: 4px 0 6px 14px; white-space: pre-wrap; word-break: break
 </head>
 <body>
 <div id="top">
-  <div id="brand"><b>GO2 // ПУЛЬТ</b><span id="model">агент запускается…</span></div>
+  <div id="brand"><b>GO2 // CONSOLE</b><span id="model">agent starting…</span></div>
   <div id="cells">
-    <div class="cell" id="c-link"><span class="lbl">связь</span><b>—</b></div>
-    <div class="cell" id="c-state"><span class="lbl">робот</span><b>—</b></div>
-    <div class="cell" id="c-pos"><span class="lbl">x / y / курс</span><b>—</b></div>
-    <div class="cell" id="c-place"><span class="lbl">место</span><b>—</b></div>
-    <div id="rose" title="Свободное место вокруг корпуса, метры">
+    <div class="cell" id="c-link"><span class="lbl">link</span><b>—</b></div>
+    <div class="cell" id="c-state"><span class="lbl">robot</span><b>—</b></div>
+    <div class="cell" id="c-pos"><span class="lbl">x / y / heading</span><b>—</b></div>
+    <div class="cell" id="c-place"><span class="lbl">place</span><b>—</b></div>
+    <div id="rose" title="Free space around the body, metres">
       <span></span><i id="r-f">—</i><span></span>
       <i id="r-l">—</i><span class="bot"></span><i id="r-r">—</i>
       <span></span><i id="r-b">—</i><span></span>
     </div>
-    <div class="cell" id="c-desk"><span class="lbl">подтверждения</span><b>—</b></div>
+    <div class="cell" id="c-desk"><span class="lbl">approvals</span><b>—</b></div>
   </div>
-  <button id="stop" title="Остановить робота сразу">СТОП</button>
+  <button id="stop" title="Stop the robot at once">STOP</button>
 </div>
 
 <div id="alarm"><div id="qs"></div></div>
 
 <div id="main">
   <section class="panel">
-    <header><span class="lbl">карта LiDAR</span><span class="sp"></span>
-      <button id="follow" class="on" title="Держать робота в центре">следовать</button>
-      <button id="fit" title="Показать всю карту">вписать</button></header>
+    <header><span class="lbl">LiDAR map</span><span class="sp"></span>
+      <button id="follow" class="on" title="Keep the robot in the centre">follow</button>
+      <button id="fit" title="Show the whole map">fit</button></header>
     <div id="mapwrap" class="brk">
       <canvas id="base"></canvas><canvas id="over"></canvas>
       <div id="maphud"></div>
-      <div id="legend">сейчас<i style="background:#3dff94"></i><br>накоплено<i style="background:#1c6f48"></i><br>низкое<i style="background:#ffb020"></i><br>след<i style="background:#5aa7ff"></i></div>
+      <div id="legend">now<i style="background:#3dff94"></i><br>accumulated<i style="background:#1c6f48"></i><br>low<i style="background:#ffb020"></i><br>trail<i style="background:#5aa7ff"></i></div>
       <div id="mapnote"></div>
     </div>
   </section>
 
   <section class="panel">
-    <header><span class="lbl">камера // Jev</span><span class="sp"></span><span class="lbl" id="framecap"></span></header>
-    <div id="eye" class="brk"><span class="none">кадров пока нет</span></div>
+    <header><span class="lbl">camera // Jev</span><span class="sp"></span><span class="lbl" id="framecap"></span></header>
+    <div id="eye" class="brk"><span class="none">no frames yet</span></div>
     <div id="thumbs"></div>
   </section>
 
   <section class="panel" style="border-right:0">
-    <header><span class="lbl">журнал миссии</span><span class="sp"></span>
-      <button id="mute" class="on" title="Озвучивать ответы агента">голос</button></header>
-    <div id="log"><p class="m sys">Подключение к агенту…</p></div>
-    <div id="work">агент работает </div>
+    <header><span class="lbl">mission log</span><span class="sp"></span>
+      <button id="mute" class="on" title="Speak the agent's answers">voice</button></header>
+    <div id="log"><p class="m sys">Connecting to the agent…</p></div>
+    <div id="work">agent working </div>
     <div id="note"></div>
     <form id="f" autocomplete="off">
-      <input id="text" placeholder="Задание или команда роботу" aria-label="Сообщение роботу">
-      <button type="button" id="mic" title="Держи и говори; отпусти — отправится. Слово «стоп» останавливает робота">микрофон</button>
-      <button id="send">отправить</button>
+      <input id="text" placeholder="A task or a command for the robot" aria-label="Message to the robot">
+      <button type="button" id="mic" title="Hold and speak; release to send. The word 'stop' stops the robot">microphone</button>
+      <button id="send">send</button>
     </form>
-    <div id="bar2"><span class="lbl" id="hint">Enter — отправить</span><span class="sp"></span>
-      <button type="button" id="interrupt" style="display:none">прервать агента</button></div>
+    <div id="bar2"><span class="lbl" id="hint">Enter to send</span><span class="sp"></span>
+      <button type="button" id="interrupt" style="display:none">interrupt the agent</button></div>
   </section>
 </div>
 
@@ -213,7 +213,7 @@ function speak(text) {
 }
 
 function show(e) {
-  if (e.kind === "ready") { if (!started) { $("log").innerHTML = ""; started = true; } sys("Агент на связи." + (e.explore ? " Режим «с нуля»: без карты и памяти." : "")); }
+  if (e.kind === "ready") { if (!started) { $("log").innerHTML = ""; started = true; } sys("Agent connected." + (e.explore ? " Explore mode: no map and no memory." : "")); }
   else if (e.kind === "you") add(el("p", "m you", e.text));
   else if (e.kind === "say") { add(el("p", "m agent", e.text.trim())); robotSpeaks(e.text); }
   else if (e.kind === "call") {
@@ -225,25 +225,25 @@ function show(e) {
     if (d) {
       const s = d.querySelector("summary"), t = String(e.text || "");
       let brief = t; try { const j = JSON.parse(t); brief = j.status ? j.status + (j.detail ? ": " + j.detail : "") : t; } catch (x) {}
-      s.lastChild.textContent = s.lastChild.textContent.replace(/ …$/, "") + " → " + (e.is_error ? "ОШИБКА " : "") + brief.slice(0, 90) + "  [" + e.seconds + " с]";
+      s.lastChild.textContent = s.lastChild.textContent.replace(/ …$/, "") + " → " + (e.is_error ? "ERROR " : "") + brief.slice(0, 90) + "  [" + e.seconds + " s]";
       if (e.is_error) d.classList.add("err");
       d.appendChild(el("pre", null, t));
     }
   } else if (e.kind === "turn_end") {
     const cost = e.cost_usd != null ? " · ~$" + Number(e.cost_usd).toFixed(3) : "";
-    sys("— " + e.tool_calls + " вызовов · " + e.duration_s + " с" + cost + (e.interrupted ? " · прервано" : ""));
-    if (e.errors && e.errors.length) sys("Ошибки: " + e.errors.join("; "), true);
+    sys("— " + e.tool_calls + " calls · " + e.duration_s + " s" + cost + (e.interrupted ? " · interrupted" : ""));
+    if (e.errors && e.errors.length) sys("Errors: " + e.errors.join("; "), true);
     if (!e.interrupted) speak(e.final_text);
-  } else if (e.kind === "question") speak(e.qkind === "approve" ? "Нужно подтверждение" : "Робот спрашивает");
-  else if (e.kind === "answer") sys("Оператор: " + (e.qkind === "approve" ? (e.value ? "РАЗРЕШЕНО" : "НЕ РАЗРЕШЕНО") : "«" + e.value + "»") + (e.ok ? "" : " (ответ опоздал)") + " — " + e.message.slice(0, 110));
-  else if (e.kind === "stop") sys("СТОП (" + e.how + ")", true);
-  else if (e.kind === "interrupt") sys("Агент прерван");
-  else if (e.kind === "error") sys("Ошибка агента: " + e.text, true);
+  } else if (e.kind === "question") speak(e.qkind === "approve" ? "Approval needed" : "The robot is asking");
+  else if (e.kind === "answer") sys("Operator: " + (e.qkind === "approve" ? (e.value ? "ALLOWED" : "NOT ALLOWED") : "\"" + e.value + "\"") + (e.ok ? "" : " (the answer came too late)") + " — " + e.message.slice(0, 110));
+  else if (e.kind === "stop") sys("STOP (" + e.how + ")", true);
+  else if (e.kind === "interrupt") sys("Agent interrupted");
+  else if (e.kind === "error") sys("Agent error: " + e.text, true);
 }
 
 function cell(id, text, cls) { const c = $(id); c.querySelector("b").textContent = text; c.className = "cell" + (cls ? " " + cls : ""); }
 function rose(id, v) { const n = $(id); if (v === undefined) { n.textContent = "—"; n.className = ""; return; }
-  if (v === "?") { n.textContent = "нет"; n.className = "near"; return; }
+  if (v === "?") { n.textContent = "none"; n.className = "near"; return; }
   n.textContent = v == null ? ">5" : Number(v).toFixed(2); n.className = v == null ? "" : v < 0.4 ? "near" : v < 1.0 ? "mid" : ""; }
 
 function questions(list) {
@@ -254,21 +254,21 @@ function questions(list) {
     let n = box.querySelector('[data-id="' + q.id + '"]');
     if (!n) {
       n = el("div", "q"); n.dataset.id = q.id;
-      n.appendChild(el("span", "tag", q.kind === "approve" ? "ТРЕБУЕТСЯ ПОДТВЕРЖДЕНИЕ" : "ВОПРОС РОБОТА"));
+      n.appendChild(el("span", "tag", q.kind === "approve" ? "APPROVAL REQUIRED" : "QUESTION FROM THE ROBOT"));
       n.appendChild(el("p", null, q.message));
       if (q.kind === "approve") {
-        const y = el("button", "yes", "Разрешить"), no = el("button", "no", "Нет");
+        const y = el("button", "yes", "Allow"), no = el("button", "no", "No");
         y.onclick = () => answer(q.id, {approve: true}); no.onclick = () => answer(q.id, {approve: false});
         n.append(y, no);
       } else {
-        const inp = el("input"), ok = el("button", "yes", "Ответить");
-        inp.placeholder = "Ответ оператора"; inp.setAttribute("aria-label", "Ответ оператора");
+        const inp = el("input"), ok = el("button", "yes", "Answer");
+        inp.placeholder = "Operator's answer"; inp.setAttribute("aria-label", "Operator's answer");
         ok.onclick = () => answer(q.id, {answer: inp.value}); inp.onkeydown = ev => { if (ev.key === "Enter") ok.click(); };
         n.append(inp, ok);
       }
       n.appendChild(el("span", "left")); box.appendChild(n);
     }
-    n.querySelector(".left").textContent = q.left_s + " с";
+    n.querySelector(".left").textContent = q.left_s + " s";
   }
 }
 
@@ -277,14 +277,14 @@ function frames(list) {
   const cur = pinned && list.includes(pinned) ? pinned : list[0];
   if (cur !== lastFrame) {
     lastFrame = cur;
-    const img = new Image(); img.src = "/live/" + cur; img.alt = "кадр с камеры робота";
+    const img = new Image(); img.src = "/live/" + cur; img.alt = "frame from the robot's camera";
     const big = $("eye"); big.innerHTML = ""; big.appendChild(img);
   }
-  $("framecap").textContent = pinned && list.includes(pinned) ? "архивный кадр" : "последний кадр";
+  $("framecap").textContent = pinned && list.includes(pinned) ? "earlier frame" : "latest frame";
   const t = $("thumbs"), key = list.join(",") + "|" + cur;
   if (t.dataset.key !== key) {
     t.dataset.key = key; t.innerHTML = "";
-    list.forEach((name, i) => { const im = new Image(); im.src = "/live/" + name; im.alt = "кадр " + (i + 1);
+    list.forEach((name, i) => { const im = new Image(); im.src = "/live/" + name; im.alt = "frame " + (i + 1);
       if (name === cur) im.className = "cur";
       im.onclick = () => { pinned = i === 0 ? null : name; lastFrame = null; }; t.appendChild(im); });
   }
@@ -298,7 +298,7 @@ async function answer(id, body) { await post("/api/answer", Object.assign({id}, 
 async function send(text) {
   text = (text || "").trim(); if (!text) return;
   const r = await post("/api/say", {text});
-  if (!r.ok) sys("Не отправлено: " + (r.error || "ошибка"), true); else $("text").value = "";
+  if (!r.ok) sys("Not sent: " + (r.error || "error"), true); else $("text").value = "";
 }
 async function stop() { if ("speechSynthesis" in window) speechSynthesis.cancel(); await post("/api/stop"); }
 
@@ -308,60 +308,60 @@ async function tick() {
     for (const e of s.events) { show(e); after = e.n; }
     $("work").style.display = s.busy ? "block" : "none"; $("interrupt").style.display = s.busy ? "" : "none"; $("send").disabled = s.busy;
     robotVoice = !!(s.info && s.info.robot_voice);
-    if (s.info && s.info.model) $("model").textContent = s.info.model + " · " + (s.info.mode === "stdio" ? "stdio" : "сервер на роботе") + (s.info.explore ? " · с нуля" : "");
+    if (s.info && s.info.model) $("model").textContent = s.info.model + " · " + (s.info.mode === "stdio" ? "stdio" : "separate server") + (s.info.explore ? " · explore" : "");
     const st = s.status;
     if (st) {
-      cell("c-link", st.connected ? "ЕСТЬ" : "НЕТ", st.connected ? "ok" : "bad");
-      cell("c-state", st.standing ? "СТОИТ" : "ЛЕЖИТ", st.standing ? "ok" : "warn");
+      cell("c-link", st.connected ? "UP" : "DOWN", st.connected ? "ok" : "bad");
+      cell("c-state", st.standing ? "STANDING" : "LYING", st.standing ? "ok" : "warn");
       cell("c-pos", st.x.toFixed(2) + " / " + st.y.toFixed(2) + " / " + Math.round(st.yaw_deg) + "°");
       cell("c-place", st.at_place || st.room || "—");
     } else { cell("c-link", s.info && s.info.mode === "stdio" ? "STDIO" : "…", "warn"); cell("c-state", "—"); cell("c-pos", "—"); cell("c-place", "—"); }
     const f = s.free || {}; rose("r-f", f.forward); rose("r-l", f.left); rose("r-r", f.right); rose("r-b", f.back);
-    cell("c-desk", s.desk === "attached" ? "ПУЛЬТ" : s.desk === "waiting" ? "НЕТ СВЯЗИ" : "ВЫКЛ", s.desk === "attached" ? "ok" : "bad");
+    cell("c-desk", s.desk === "attached" ? "ATTACHED" : s.desk === "waiting" ? "NO LINK" : "OFF", s.desk === "attached" ? "ok" : "bad");
     const note = $("note"); note.style.display = s.status_note ? "block" : "none"; note.textContent = s.status_note || "";
     questions(s.pending || []); frames(s.frames || []);
-  } catch (e) { cell("c-link", "СТРАНИЦА БЕЗ СВЯЗИ", "bad"); }
+  } catch (e) { cell("c-link", "PAGE OFFLINE", "bad"); }
   setTimeout(tick, 500);
 }
 
 $("f").onsubmit = ev => { ev.preventDefault(); send($("text").value); };
 $("stop").onclick = stop;
 $("interrupt").onclick = () => post("/api/interrupt");
-$("mute").onclick = () => { muted = !muted; $("mute").classList.toggle("on", !muted); $("mute").textContent = muted ? "без голоса" : "голос"; if (muted && "speechSynthesis" in window) speechSynthesis.cancel(); };
+$("mute").onclick = () => { muted = !muted; $("mute").classList.toggle("on", !muted); $("mute").textContent = muted ? "muted" : "voice"; if (muted && "speechSynthesis" in window) speechSynthesis.cancel(); };
 
 // Voice in: hold the button, speak, release to send. Chrome, Edge and Safari have it; Firefox does not.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (!SR) { $("mic").disabled = true; $("mic").title = "Этот браузер не распознаёт речь (работает в Chrome, Edge, Safari)"; $("hint").textContent = "голосовой ввод: только Chrome, Edge, Safari"; }
+if (!SR) { $("mic").disabled = true; $("mic").title = "This browser has no speech recognition (works in Chrome, Edge, Safari)"; $("hint").textContent = "voice input: Chrome, Edge, Safari only"; }
 else {
   // Click to start, click again to stop and send (holding a button proved fragile: the
   // recogniser can end by itself on a pause, and a pointer leaving the button cut it off).
   let rec = null, heard = "", on = false;
-  const WHY = { "not-allowed": "браузеру не разрешён микрофон: значок замка в адресной строке → Микрофон → Разрешить",
-                "service-not-allowed": "распознавание речи запрещено в настройках браузера",
-                "network": "распознаванию нужен интернет, а он недоступен",
-                "no-speech": "ничего не услышал", "audio-capture": "микрофон не найден",
+  const WHY = { "not-allowed": "the browser is not allowed to use the microphone: lock icon in the address bar → Microphone → Allow",
+                "service-not-allowed": "speech recognition is disabled in the browser settings",
+                "network": "speech recognition needs the internet, which is not available",
+                "no-speech": "nothing was heard", "audio-capture": "no microphone found",
                 "aborted": "" };
   const done = () => {
-    on = false; $("mic").classList.remove("on"); $("mic").textContent = "микрофон";
+    on = false; $("mic").classList.remove("on"); $("mic").textContent = "microphone";
     const t = heard.trim(); heard = "";
     if (t) send(t);
   };
   micOff = () => { if (on) { heard = ""; $("text").value = ""; try { rec.abort(); } catch (e) { done(); } } };
   const begin = () => {
-    if (Date.now() < deafUntil) { sys("Подожди, я ещё говорю", true); return; }
+    if (Date.now() < deafUntil) { sys("Wait, I am still speaking", true); return; }
     heard = "";
     rec = new SR(); rec.lang = "ru-RU"; rec.interimResults = true; rec.continuous = true;
     rec.onresult = ev => {
       if (Date.now() < deafUntil) return;                   // that is the robot's own voice
       heard = Array.from(ev.results).map(r => r[0].transcript).join(" ").trim(); $("text").value = heard;
-      if (/(^|\s)стоп(\s|$|[.!,])/i.test(heard)) { stop(); heard = ""; $("text").value = ""; }
+      if (/(^|\s)(стоп|stop)(\s|$|[.!,])/i.test(heard)) { stop(); heard = ""; $("text").value = ""; }
     };
-    rec.onerror = ev => { const w = ev.error in WHY ? WHY[ev.error] : ev.error; if (w) sys("Микрофон: " + w, true); };
+    rec.onerror = ev => { const w = ev.error in WHY ? WHY[ev.error] : ev.error; if (w) sys("Microphone: " + w, true); };
     rec.onend = done;
-    try { rec.start(); on = true; $("mic").classList.add("on"); $("mic").textContent = "слушаю · нажми ещё раз"; }
-    catch (e) { sys("Микрофон: " + e.message, true); on = false; }
+    try { rec.start(); on = true; $("mic").classList.add("on"); $("mic").textContent = "listening · press again"; }
+    catch (e) { sys("Microphone: " + e.message, true); on = false; }
   };
-  $("mic").title = "Нажми и говори; нажми ещё раз — отправится. Слово «стоп» останавливает робота";
+  $("mic").title = "Press and speak; press again to send. The word 'stop' stops the robot";
   $("mic").addEventListener("click", ev => { ev.preventDefault(); if (on) { try { rec.stop(); } catch (e) { done(); } } else begin(); });
 }
 
@@ -418,7 +418,7 @@ function drawBase() {
   const nice = [0.25, 0.5, 1, 2, 5, 10, 20]; let L = nice[0]; for (const n of nice) if (n * M.scale <= 140) L = n;   // scale bar
   const bx = 34, by = H - 26; g.strokeStyle = "#c9e9d6"; g.lineWidth = 1; g.beginPath();
   g.moveTo(bx + .5, by - 5); g.lineTo(bx + .5, by + .5); g.lineTo(bx + L * M.scale + .5, by + .5); g.lineTo(bx + L * M.scale + .5, by - 5); g.stroke();
-  g.fillStyle = "#c9e9d6"; g.textBaseline = "bottom"; g.fillText(L + " м", bx + 4, by - 3);
+  g.fillStyle = "#c9e9d6"; g.textBaseline = "bottom"; g.fillText(L + " m", bx + 4, by - 3);
 }
 
 function drawOver(t) {
@@ -448,9 +448,9 @@ function drawOver(t) {
 }
 
 function hud() {
-  $("maphud").innerHTML = "ячеек <b>" + M.total + "</b> · сканов <b>" + M.scans + "</b><br>" +
-    "скан <b>" + (M.age == null ? "—" : M.age.toFixed(1) + " с") + "</b> · точек <b>" + M.points.length + "</b><br>" +
-    "масштаб <b>" + Math.round(M.scale) + " px/м</b>";
+  $("maphud").innerHTML = "cells <b>" + M.total + "</b> · scans <b>" + M.scans + "</b><br>" +
+    "scan <b>" + (M.age == null ? "—" : M.age.toFixed(1) + " s") + "</b> · points <b>" + M.points.length + "</b><br>" +
+    "scale <b>" + Math.round(M.scale) + " px/m</b>";
   $("mapnote").textContent = M.note && !M.points.length && !M.total ? M.note : "";
 }
 
@@ -467,7 +467,7 @@ async function mapTick() {
     if (!M.fitted && M.pose && (M.total || M.points.length)) { fit(); M.fitted = true; if (M.follow) { M.scale = Math.max(M.scale, 48); M.cx = M.pose.x; M.cy = M.pose.y; } }
     if (M.follow && M.pose && (Math.abs(M.cx - M.pose.x) > 0.02 || Math.abs(M.cy - M.pose.y) > 0.02)) { M.cx = M.pose.x; M.cy = M.pose.y; M.dirty = true; }
     hud();
-  } catch (e) { M.note = "страница не получает карту"; hud(); }
+  } catch (e) { M.note = "the page is not receiving the map"; hud(); }
   setTimeout(mapTick, 500);
 }
 function frame(t) { if (M.dirty) { drawBase(); M.dirty = false; } drawOver(t); requestAnimationFrame(frame); }

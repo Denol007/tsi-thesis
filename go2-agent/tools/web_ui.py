@@ -113,7 +113,7 @@ class MapLayer:
         self.places: list = []
         self.trail: list = []
         self.objects: list = []
-        self.note = "нет данных LiDAR"
+        self.note = "no LiDAR data"
 
     def feed_scan(self, scan: dict) -> None:
         now = time.time()
@@ -269,7 +269,7 @@ class App:
     def say(self, text: str) -> tuple[bool, str]:
         with self.state.lock:
             if self.state.busy:
-                return False, "агент ещё занят"
+                return False, "the agent is still busy"
             self.state.busy = True
         self.turn = asyncio.run_coroutine_threadsafe(self.run_turn(text), self.loop)
         return True, ""
@@ -339,13 +339,13 @@ class App:
                         except Exception as e:
                             # An older server has no robot://scan: the rest of the page still works.
                             with m.lock:
-                                m.note = f"нет данных LiDAR (сервер не отдаёт robot://scan: {type(e).__name__})"
+                                m.note = f"no LiDAR data (the server does not provide robot://scan: {type(e).__name__})"
                         n += 1
                         await asyncio.sleep(0.5)
             except Exception as e:
                 self.side = None
                 with self.state.lock:
-                    self.state.status_note = f"нет связи с сервером ({type(e).__name__})"
+                    self.state.status_note = f"no connection to the server ({type(e).__name__})"
                 await asyncio.sleep(3.0)
 
     async def main(self) -> None:
@@ -362,9 +362,9 @@ class App:
                            "mode": "http" if a.server else "stdio", "run_dir": str(self.session.run_dir),
                            "desk": a.operator_url}
         if not a.server:
-            self.state.status_note = ("сервер запущен агентом (stdio): отдельного соединения нет, "
-                                      "СТОП прерывает агента")
-            self.state.map.note = "карта доступна только с отдельным соединением (--server)"
+            self.state.status_note = ("server started by the agent (stdio): no separate connection, "
+                                      "STOP interrupts the agent")
+            self.state.map.note = "the map needs a separate connection (--server)"
         async with self.session:
             self.state.add("ready", **self.state.info)
             print(f"[web-ui] http://127.0.0.1:{a.port}  (model {self.state.info['model']}, "
@@ -427,9 +427,9 @@ def handler(app: App):
             if self.path == "/api/say":
                 text = str(req.get("text", "")).strip()
                 if not text:
-                    return self._json({"ok": False, "error": "пустое сообщение"}, 400)
+                    return self._json({"ok": False, "error": "empty message"}, 400)
                 if app.session is None or app.loop is None:
-                    return self._json({"ok": False, "error": "агент ещё запускается"}, 503)
+                    return self._json({"ok": False, "error": "the agent is still starting"}, 503)
                 ok, why = app.say(text)
                 return self._json({"ok": ok, "error": why}, 200 if ok else 409)
             if self.path == "/api/interrupt":
@@ -439,7 +439,7 @@ def handler(app: App):
                 return self._json({"ok": True, "how": app.stop()})
             if self.path == "/api/answer":
                 if app.desk is None:
-                    return self._json({"ok": False, "error": "нет канала оператора"}, 409)
+                    return self._json({"ok": False, "error": "no operator channel"}, 409)
                 value = req["approve"] if "approve" in req else req.get("answer", "")
                 try:
                     return self._json({"ok": app.desk.answer(str(req.get("id")), value)})
