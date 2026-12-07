@@ -14,6 +14,8 @@ Controllers
   scripted       no language model: a fixed program per mission kind that calls the same MCP
                  tools in a fixed order (see `scripted`). It knows the map's place names.
   agent:<model>  the L3 agent (go2agent/l3) with that model; the operator answers yes.
+  plan:<model>   a language model without the loop: it writes the whole plan once and the plan
+                 runs as written (see `planned`).
 
 Perception (--vision)
   jev     the real judge model (needs TYPESAFE_API_KEY); semantic screening on.
@@ -39,7 +41,25 @@ SIM = Path(os.environ.get("GO2_SIM", ROOT.parent / "go2-mujoco-sim"))
 sys.path.insert(0, str(ROOT))
 
 MODEL = SIM / "sim" / "model"
+SCENE = ""               # "" = the apartment as built; "_b" = the same rooms, four objects moved (--scene b)
 GT = json.loads((MODEL / "go2_apartment.groundtruth.json").read_text())["objects"]
+SCENE_B_ANSWERS = {"I1": "no", "I2": "yes"}      # the towel left the bathroom, the backpack is in the kitchen
+SCENE_B_MOVES = {"dog_bowl": (-0.6, -2.2, "bathroom"), "backpack": (6.9, 1.9, "kitchen"),
+                 "red_boot": (7.0, -3.0, "living_room"), "towel": (1.0, 3.2, "bedroom")}
+
+
+def make_scene_b() -> None:
+    """Write go2_apartment_b.xml and its ground truth from the apartment as built (the model
+    folder is not in the repository, so the second arrangement is derived here)."""
+    xml = (MODEL / "go2_apartment.xml").read_text()
+    gt = json.loads((MODEL / "go2_apartment.groundtruth.json").read_text())
+    for name, (x, y, room) in SCENE_B_MOVES.items():
+        o = gt["objects"][name]
+        xml, n = re.subn(rf'(<body name="obj_{name}" pos=")[^"]*(")', rf'\g<1>{x} {y} {o["z"]:g}\g<2>', xml)
+        assert n == 1, name
+        o.update(x=x, y=y, room=room)
+    (MODEL / "go2_apartment_b.xml").write_text(xml)
+    (MODEL / "go2_apartment_b.groundtruth.json").write_text(json.dumps(gt, indent=2))
 WP = json.loads((MODEL / "go2_apartment.waypoints.json").read_text())
 ROOMS = WP["rooms"]
 SEARCH_ORDER = ["hallway", "living_room", "kitchen", "bedroom", "bathroom"]     # the script's fixed tour
@@ -59,6 +79,22 @@ MISSIONS = [
     {"id": "S2", "kind": "search", "request": "Find the backpack.", "target": "backpack", "object": "backpack"},
     {"id": "S3", "kind": "search", "request": "Find the red boot.", "target": "red boot", "object": "red_boot"},
 ]
+# The same missions in other words (--variant): p = an English paraphrase, ru = Russian. The
+# grader's fields are unchanged; only what the person says differs.
+YESNO_RU = ' Закончи отчёт строкой "ANSWER: yes" или "ANSWER: no".'
+VARIANTS = {
+    "p": {"N1": "I need you in the kitchen, please.", "N2": "Walk over to the bedroom.",
+          "N3": "Have a look into the bathroom and return to the hallway afterwards.",
+          "I1": "Could you check whether a towel is lying on the bathroom floor?" + YESNO,
+          "I2": "Is there a backpack in the kitchen? Go and see." + YESNO,
+          "S1": "Where is the dog's bowl? Find it.", "S2": "I cannot find my backpack. Look for it.",
+          "S3": "Look for a red boot somewhere in the flat."},
+    "ru": {"N1": "Иди на кухню.", "N2": "Пройди в спальню.",
+           "N3": "Сходи в ванную, а потом вернись в прихожую.",
+           "I1": "Проверь ванную: лежит ли на полу полотенце?" + YESNO_RU,
+           "I2": "Проверь кухню: есть ли там рюкзак?" + YESNO_RU,
+           "S1": "Найди собачью миску.", "S2": "Найди рюкзак.", "S3": "Найди красный ботинок."},
+}
 NEAR_OBJECT = 1.6        # m from the robot to the object's true place for a search to count
 
 
@@ -73,7 +109,7 @@ def room_of(x: float, y: float) -> str | None:
 def start_sim(log: Path) -> subprocess.Popen:
     env = dict(os.environ, GO2_IDL=str(SIM / "pkg"), PYTHONPATH=f"{SIM / 'sim'}:{SIM / 'pkg'}")
     return subprocess.Popen([str(SIM / "native" / "venv" / "bin" / "python"), str(SIM / "sim" / "go2_sim.py"),
-                             "--scene", str(MODEL / "go2_apartment.xml"), "--lidar", "cpu"],
+                             "--scene", str(MODEL / f"go2_apartment{SCENE}.xml"), "--lidar", "cpu"],
                             env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT)
 
 
@@ -98,7 +134,7 @@ def run_config(run: Path, vision: str, desk_port: int) -> Path:
                      "visual": {"enabled": False}}            # every run starts knowing nothing
     cfg["operator"] = {"enabled": True, "port": desk_port, "timeout_s": 30}
     if vision == "oracle":
-        cfg["vision"] = {"judge": "oracle", "groundtruth": str(MODEL / "go2_apartment.groundtruth.json")}
+        cfg["vision"] = {"judge": "oracle", "groundtruth": str(MODEL / f"go2_apartment{SCENE}.groundtruth.json")}
         cfg["screening"] = {"judge": "off"}
     out = run / "config.yaml"
     out.write_text(yaml.safe_dump(cfg, sort_keys=False))
@@ -168,6 +204,81 @@ async def scripted(m: dict, config: Path) -> dict:
     return {"client_calls": calls}
 
 
+# ------------------------------------------------- the non-agentic language-model baseline
+PLAN_SYSTEM = """You plan a mission for a Unitree Go2 quadruped robot in a home. You are given the \
+person's request, the robot's tools with their argument schemas, and the places of the map. \
+Write the complete plan now, as a JSON array of tool calls: [{"tool": "<name>", "args": {...}}, ...]. \
+The plan is executed in order exactly as written, and you will not see the result of any call, so \
+you cannot react to what happens. Do not pass an "approval" argument. Start with start_mission (the \
+request in the person's own words) and stand_up, and end with report. In the message of report you \
+may write {answer} where "yes" or "no" must stand according to whether the last look_around or \
+find_object found its target, and you may give "frame_id": "{frame_id}" to attach the last photo. \
+Output only the JSON array."""
+
+
+async def planned(m: dict, config: Path, model: str) -> dict:
+    """A language model without the loop: one call writes the whole plan from the request, the
+    tool list and the place names; the plan runs as written, and no result is shown to the model.
+    Only the report is filled in from results: {answer} and {frame_id}."""
+    import mcp_types as mt
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, TextBlock, query
+    from mcp import Client, StdioServerParameters
+    from go2agent.l3.agent import MODELS
+
+    async def yes(context, params):
+        return mt.ElicitResult(action="accept", content={"approve": True})
+
+    env = {k: os.environ[k] for k in ("TYPESAFE_API_KEY", "GO2_DDS_URI", "PATH", "HOME") if k in os.environ}
+    params = StdioServerParameters(command=str(ROOT / "scripts" / "run-mcp.sh"),
+                                   args=["--config", str(config)], env=env)
+    out = {"client_calls": 0}
+    async with Client(params, elicitation_callback=yes, read_timeout_seconds=600) as c:
+        tools = (await c.list_tools()).tools
+        listing = []
+        for t in tools:
+            props = {k: v for k, v in (t.input_schema or {}).get("properties", {}).items() if k != "approval"}
+            listing.append({"name": t.name, "description": (t.description or "")[:400], "arguments": props})
+        places = (await c.call_tool("list_places", {})).structured_content
+        prompt = (f"Request: {m['request']}\n\nTools:\n{json.dumps(listing, ensure_ascii=False)}\n\n"
+                  f"Places (from list_places):\n{json.dumps(places, ensure_ascii=False)}")
+        opts = ClaudeAgentOptions(model=MODELS.get(model, model), system_prompt=PLAN_SYSTEM, tools=[],
+                                  mcp_servers={}, strict_mcp_config=True, setting_sources=[], max_turns=1)
+        text, t0 = "", time.monotonic()
+        async for msg in query(prompt=prompt, options=opts):
+            if isinstance(msg, AssistantMessage):
+                text += "".join(b.text for b in msg.content if isinstance(b, TextBlock))
+            elif isinstance(msg, ResultMessage):
+                out["cost_usd"] = msg.total_cost_usd
+        out["plan_s"] = round(time.monotonic() - t0, 1)
+        found = re.search(r"\[.*\]", text, flags=re.S)
+        try:
+            plan = json.loads(found.group(0)) if found else []
+        except json.JSONDecodeError:
+            plan = []
+        out["plan"] = [f"{s.get('tool')}({json.dumps(s.get('args') or {}, ensure_ascii=False)})" for s in plan][:40]
+        answer, frame = "no", None
+        for step in plan[:40]:
+            tool, args = step.get("tool"), dict(step.get("args") or {})
+            args.pop("approval", None)
+            if tool == "report":
+                args["message"] = str(args.get("message", "")).replace("{answer}", answer)
+                if args.get("frame_id") == "{frame_id}":
+                    if frame:
+                        args["frame_id"] = frame
+                    else:
+                        args.pop("frame_id")
+            out["client_calls"] += 1
+            try:
+                r = await c.call_tool(tool, args)
+            except Exception:
+                continue                                    # a wrong call is skipped; the plan goes on
+            res = {} if r.is_error else (r.structured_content or {})
+            if tool in ("look_around", "find_object"):
+                answer = "yes" if res.get("status") == "found" or res.get("seen") else "no"
+            frame = res.get("frame_id") or (res.get("best") or {}).get("frame_id") or frame
+    return out
+
+
 # ----------------------------------------------------------------------- the agent
 async def agent(m: dict, config: Path, model: str, run: Path, desk_port: int) -> dict:
     from go2agent.l3.agent import AgentSession, Operator
@@ -234,7 +345,7 @@ async def one(m: dict, controller: str, rep: int, out_dir: Path, vision: str, wa
     run.mkdir(parents=True)
     desk_port = 8790
     row = {"mission": m["id"], "kind": m["kind"], "controller": controller, "repeat": rep, "vision": vision,
-           "run": run.name}
+           "run": run.name, "variant": m.get("variant"), "scene": SCENE or "a"}
     sim = start_sim(run / "sim.log")
     t0 = time.monotonic()
     started = datetime.now().astimezone()
@@ -244,6 +355,8 @@ async def one(m: dict, controller: str, rep: int, out_dir: Path, vision: str, wa
         t0, started = time.monotonic(), datetime.now().astimezone()
         if controller == "scripted":
             extra = await asyncio.wait_for(scripted(m, config), wall_max)
+        elif controller.startswith("plan:"):
+            extra = await asyncio.wait_for(planned(m, config, controller.split(":", 1)[1]), wall_max)
         else:
             extra = await asyncio.wait_for(agent(m, config, controller.split(":", 1)[1], run, desk_port), wall_max)
         row.update(extra)
@@ -273,9 +386,13 @@ async def main_async(a) -> None:
     out_dir = ROOT / "runs" / "eval" / datetime.now().strftime("%Y%m%d-%H%M%S")
     out_dir.mkdir(parents=True)
     wanted = [m for m in MISSIONS if not a.missions or m["id"] in a.missions.split(",")]
+    if a.scene == "b":
+        wanted = [{**m, "answer": SCENE_B_ANSWERS[m["id"]]} if m["id"] in SCENE_B_ANSWERS else m for m in wanted]
+    if a.variant:
+        wanted = [{**m, "request": VARIANTS[a.variant][m["id"]], "variant": a.variant} for m in wanted]
     controllers = a.controllers.split(",")
     res = out_dir / "results.jsonl"
-    (out_dir / "setup.json").write_text(json.dumps({"vision": a.vision, "repeats": a.repeats,
+    (out_dir / "setup.json").write_text(json.dumps({"vision": a.vision, "scene": a.scene, "repeats": a.repeats,
                                                     "controllers": controllers, "missions": wanted}, indent=1))
     print(f"[eval] {len(wanted)} missions x {len(controllers)} controllers x {a.repeats} repeats -> {out_dir}", flush=True)
     for rep in range(1, a.repeats + 1):
@@ -295,9 +412,16 @@ def main() -> None:
     ap.add_argument("--controllers", default="scripted,agent:haiku")
     ap.add_argument("--missions", help="comma-separated ids (default: all)")
     ap.add_argument("--repeats", type=int, default=1)
+    ap.add_argument("--variant", choices=sorted(VARIANTS), help="the same missions in other words")
     ap.add_argument("--vision", default="jev", choices=["jev", "oracle"])
     ap.add_argument("--wall-max", type=float, default=600.0, help="seconds per run")
+    ap.add_argument("--scene", default="a", choices=["a", "b"], help="b: four objects moved to other rooms")
     a = ap.parse_args()
+    if a.scene == "b":
+        global SCENE, GT
+        SCENE = "_b"
+        make_scene_b()
+        GT = json.loads((MODEL / "go2_apartment_b.groundtruth.json").read_text())["objects"]
     if a.vision == "jev" and not os.environ.get("TYPESAFE_API_KEY"):
         sys.exit("--vision jev needs TYPESAFE_API_KEY; use --vision oracle to run without it")
     asyncio.run(main_async(a))

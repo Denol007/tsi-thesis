@@ -11,6 +11,13 @@
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --sans: "Helvetica Neue", "Arial Narrow", Arial, system-ui, sans-serif;
 }
+/* light theme: add ?theme=light to the address (for print and screenshots) */
+html.light { --bg: #ffffff; --panel: #f4f6f7; --line: #d3dade; --line2: #aab6bd;
+  --fg: #1b2830; --dim: #5a6a74; --acc: #0a7d43; --acc2: #0a7d43; --amber: #b86e00; }
+html.light body { background-image: none; }
+html.light .q p, html.light .m.you { color: var(--fg); }
+html.light .q input, html.light #text { background: #fff; color: var(--fg); }
+html.light .q .yes:hover { color: #fff; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
@@ -188,6 +195,20 @@ details.t pre { margin: 4px 0 6px 14px; white-space: pre-wrap; word-break: break
 </div>
 
 <script>
+// light theme (?theme=light): the same drawing code, colours translated for a white background
+if (new URLSearchParams(location.search).get("theme") === "light") {
+  document.documentElement.classList.add("light");
+  const map = [["#fff", "#111111"], ["#c9e9d6", "#1b2830"], ["#3dff94", "#0a9d52"], ["#2a9a63", "#4f8f70"],
+               ["#000", "#ffffff"], ["rgba(61,255,148,", "rgba(10,125,67,"], ["rgba(255,255,255,", "rgba(0,0,0,"],
+               ["rgba(40,170,105,", "rgba(20,120,75,"], ["#ff8fe0", "#b0128a"]];
+  const tr = v => { for (const [a, b] of map) if (v === a || (a.endsWith(",") && v.startsWith(a))) return v.replace(a, b); return v; };
+  for (const prop of ["fillStyle", "strokeStyle"]) {
+    const d = Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype, prop);
+    Object.defineProperty(CanvasRenderingContext2D.prototype, prop, {
+      get() { return d.get.call(this); }, set(v) { d.set.call(this, typeof v === "string" ? tr(v) : v); } });
+  }
+}
+
 "use strict";
 const $ = id => document.getElementById(id);
 let robotVoice = false;
