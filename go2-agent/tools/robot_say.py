@@ -10,6 +10,8 @@ and go2agent/voice.py hands it to Unitree's audiohub megaphone. Needs the server
 on the robot (scripts/robot-setup.sh) and SSH key access.
 """
 import argparse
+import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -42,6 +44,8 @@ def quieter(wav: Path, volume: float) -> None:
 def say(text: str | None = None, wav: Path | None = None, voice: str = "Milena", rate: int = 175,
         volume: float = VOLUME, robot: str = "root@192.168.88.55", key: Path = Path.home() / ".ssh" / "go2_robot") -> str:
     ssh = ["ssh", "-i", str(key), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+    if os.environ.get("GO2_SSH_CMD"):               # tools/robot_link.py: its shared connection
+        ssh = shlex.split(os.environ["GO2_SSH_CMD"])
     with tempfile.TemporaryDirectory() as d:
         if wav is None:
             wav = Path(d) / "say.wav"

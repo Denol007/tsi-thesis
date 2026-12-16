@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GO2 // robot link</title>
+<style>
+  :root { --ink:#14212b; --mute:#6b7a86; --line:#d5dde3; --bg:#f6f8f9; --card:#fff; --ok:#12804a; --warn:#b26a00; --bad:#c2342b; --acc:#0b7a4b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  header { display:flex; align-items:center; gap:24px; padding:14px 22px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:18px; letter-spacing:.18em; color:var(--acc); }
+  header .state { margin-left:auto; text-transform:uppercase; letter-spacing:.12em; font-size:12px; color:var(--mute); }
+  header .state b { color:var(--ink); }
+  main { display:grid; grid-template-columns: minmax(340px, 460px) 1fr; gap:16px; padding:16px 22px; align-items:start; }
+  .steps { display:grid; gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); padding:14px 16px; }
+  .card.off { opacity:.5; }
+  .card h2 { margin:0 0 4px; font-size:13px; letter-spacing:.14em; text-transform:uppercase; display:flex; align-items:center; gap:8px; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--line); display:inline-block; }
+  .dot.ok { background:var(--ok); } .dot.run { background:var(--warn); animation:blink 1s infinite; }
+  @keyframes blink { 50% { opacity:.3; } }
+  .card p { margin:0 0 10px; color:var(--mute); font-size:12.5px; }
+  label { display:block; font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--mute); margin:8px 0 3px; }
+  input, select { width:100%; padding:7px 9px; border:1px solid var(--line); background:#fff; color:var(--ink); font:inherit; }
+  label.check { display:flex; align-items:center; gap:8px; text-transform:none; letter-spacing:0; font-size:12.5px; color:var(--ink); margin-top:10px; }
+  label.check input { width:auto; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .actions { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { padding:8px 14px; border:1px solid var(--acc); background:var(--acc); color:#fff; font:inherit; letter-spacing:.08em; text-transform:uppercase; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--acc); }
+  button.danger { border-color:var(--bad); background:#fff; color:var(--bad); }
+  button:disabled { opacity:.4; cursor:default; }
+  a.open { display:inline-block; margin-top:10px; color:var(--acc); font-weight:600; }
+  .facts { font-size:12.5px; color:var(--ink); margin-top:8px; }
+  .facts span { display:inline-block; margin-right:14px; } .facts i { color:var(--mute); font-style:normal; }
+  #log { background:var(--card); border:1px solid var(--line); height:calc(100vh - 110px); min-height:420px; overflow:auto; padding:10px 14px; font-size:12.5px; white-space:pre-wrap; word-break:break-word; }
+  #log .t { color:var(--mute); margin-right:8px; }
+  #log .step { color:var(--acc); font-weight:600; } #log .ok { color:var(--ok); } #log .err { color:var(--bad); }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } #log { height:340px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>GO2 // ROBOT LINK</h1>
+  <div class="state">robot <b id="target">not connected</b> &nbsp;·&nbsp; stage <b id="stage">disconnected</b> <span id="busy"></span></div>
+</header>
+<main>
+  <div class="steps">
+    <section class="card" id="c-connect">
+      <h2><span class="dot" id="d-connect"></span>1 · Connect</h2>
+      <p>One SSH connection to the robot. The password is used once and is not kept; leave it empty to use the key <code>~/.ssh/go2_robot</code>.</p>
+      <div class="row">
+        <div><label for="host">Robot address</label><input id="host" value="192.168.88.55" autocomplete="off"></div>
+        <div><label for="user">User</label><input id="user" value="root" autocomplete="off"></div>
+      </div>
+      <label for="password">Password</label><input id="password" type="password" autocomplete="off" placeholder="empty: use the key">
+      <div class="actions"><button id="b-connect">Connect</button><button id="b-disconnect" class="ghost">Disconnect</button></div>
+      <div class="facts" id="facts"></div>
+    </section>
+    <section class="card" id="c-install">
+      <h2><span class="dot" id="d-install"></span>2 · Install</h2>
+      <p>Copies the server code and builds its environment in <code>/root/go2-agent</code>. A few minutes the first time; the robot needs the internet.</p>
+      <div class="actions"><button id="b-install">Install</button></div>
+    </section>
+    <section class="card" id="c-start">
+      <h2><span class="dot" id="d-start"></span>3 · Start</h2>
+      <p>Starts the server on the robot, the tunnels and the operator console.</p>
+      <div class="row">
+        <div><label for="mode">Mode</label><select id="mode"><option value="explore">explore: no map</option><option value="map">map: safe area</option></select></div>
+        <div><label for="model">Agent model</label><select id="model"><option value="sonnet">sonnet</option><option value="haiku">haiku</option></select></div>
+      </div>
+      <label for="jev">Jev key</label><input id="jev" type="password" autocomplete="off" placeholder="">
+      <label class="check"><input id="voice" type="checkbox" checked> Speak through the robot's speaker (off: the laptop speaks)</label>
+      <label class="check"><input id="ears" type="checkbox" checked> Listen through the robot's microphone: "robot, ...", "stop", "yes" / "no"</label>
+      <div class="actions"><button id="b-start">Start</button><button id="b-stop" class="ghost">Stop</button></div>
+      <a class="open" id="console" target="_blank" rel="noopener" hidden>Open the operator console →</a>
+    </section>
+    <section class="card" id="c-finish">
+      <h2><span class="dot" id="d-finish"></span>4 · Finish</h2>
+      <p>Stops everything, copies the journals to <code>runs/onboard</code>, removes <code>/root/go2-agent</code> from the robot and checks that nothing is left.</p>
+      <div class="actions"><button id="b-finish" class="danger">Finish and clean the robot</button></div>
+    </section>
+  </div>
+  <div id="log" aria-live="polite"></div>
+</main>
+<script>
+const TOKEN = "__TOKEN__";
+const $ = id => document.getElementById(id);
+let after = 0, last = null;
+async function post(step, body) {
+  const r = await fetch("/api/" + step, { method: "POST", headers: { "Content-Type": "application/json", "X-Link-Token": TOKEN }, body: JSON.stringify(body || {}) });
+  const j = await r.json();
+  if (j.error) addLine({ t: "", kind: "err", text: step + ": " + j.error });
+  else if (j.ok === false) addLine({ t: "", kind: "err", text: "busy with: " + j.busy });
+  poll();
+}
+function addLine(l) {
+  const log = $("log"), stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
+  const d = document.createElement("div");
+  const t = document.createElement("span"); t.className = "t"; t.textContent = l.t;
+  const s = document.createElement("span"); s.className = l.kind || ""; s.textContent = l.text;
+  d.append(t, s); log.append(d);
+  if (stick) log.scrollTop = log.scrollHeight;
+}
+function render(s) {
+  const order = ["disconnected", "connected", "installed", "running"], at = order.indexOf(s.stage);
+  $("target").textContent = s.target || "not connected";
+  $("stage").textContent = s.stage;
+  $("busy").textContent = s.busy ? "· " + s.busy + "…" : "";
+  const dot = (id, done, step) => { $(id).className = "dot" + (s.busy === step ? " run" : done ? " ok" : ""); };
+  dot("d-connect", at >= 1, "connect"); dot("d-install", at >= 2, "install"); dot("d-start", at >= 3, "start"); dot("d-finish", false, "finish");
+  $("c-install").classList.toggle("off", at < 1); $("c-start").classList.toggle("off", at < 2); $("c-finish").classList.toggle("off", at < 1);
+  const busy = !!s.busy;
+  $("b-connect").disabled = busy || at >= 1; $("b-disconnect").disabled = busy || at < 1;
+  $("b-install").disabled = busy || at < 1 || at >= 3;
+  $("b-install").textContent = at >= 2 ? "Install again" : "Install";
+  $("b-start").disabled = busy || at !== 2; $("b-stop").disabled = busy || at !== 3;
+  $("b-finish").disabled = busy || at < 1;
+  for (const id of ["host", "user", "password"]) $(id).disabled = at >= 1;
+  $("jev").placeholder = s.jev_env ? "taken from the environment (TYPESAFE_API_KEY)" : "paste the key";
+  const i = s.info || {}, f = [];
+  if (i.host) f.push(["host", i.host]); if (i.arch) f.push(["arch", i.arch]); if (i.free) f.push(["free", i.free]);
+  if (at >= 1) { f.push(["internet", i.internet ? "yes" : "no"]); f.push(["installed", i.installed ? "yes" : "no"]); }
+  $("facts").replaceChildren(...f.map(([k, v]) => { const sp = document.createElement("span"); const n = document.createElement("i"); n.textContent = k + " "; sp.append(n, v); return sp; }));
+  const c = $("console"); c.hidden = !s.console; if (s.console) c.href = s.console;
+}
+async function poll() {
+  try {
+    const s = await (await fetch("/api/state?after=" + after)).json();
+    for (const l of s.lines) { addLine(l); after = l.n; }
+    render(s); last = s;
+  } catch (e) { $("stage").textContent = "the page lost its server"; }
+}
+$("b-connect").onclick = () => { post("connect", { host: $("host").value, user: $("user").value, password: $("password").value }); $("password").value = ""; };
+$("b-disconnect").onclick = () => post("disconnect");
+$("b-install").onclick = () => post("install");
+$("b-start").onclick = () => { post("start", { mode: $("mode").value, model: $("model").value, jev_key: $("jev").value, voice: $("voice").checked, ears: $("ears").checked }); $("jev").value = ""; };
+$("b-stop").onclick = () => post("stop");
+$("b-finish").onclick = () => { if (confirm("Stop everything, copy the journals here and remove /root/go2-agent from the robot?")) post("finish"); };
+$("password").addEventListener("keydown", e => { if (e.key === "Enter") $("b-connect").click(); });
+poll(); setInterval(poll, 1000);
+</script>
+</body>
+</html>

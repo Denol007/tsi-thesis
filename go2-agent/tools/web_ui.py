@@ -49,7 +49,7 @@ PAGE = ROOT / "tools" / "web_ui" / "index.html"
 LIVE = chat_tool.LIVE
 
 
-ROBOT_VOICE = {"on": False, "voice": "Milena", "robot": "root@192.168.88.55"}
+ROBOT_VOICE = {"on": False, "voice": "Milena", "voice_en": "Daniel", "robot": "root@192.168.88.55"}
 
 
 def speak(text: str) -> None:
@@ -89,7 +89,12 @@ def _voice_loop() -> None:
     while True:
         text = _VOICE_Q.get()
         try:
-            robot_say.say(text, voice=ROBOT_VOICE["voice"], robot=ROBOT_VOICE["robot"])
+            # tools/robot_ears.py does not listen while the robot talks: about 14 letters a second
+            (ROOT / "runs" / "voice-speaking").write_text(str(time.time() + len(text) / 14 + 2.5))
+            # a Russian voice reads English with an accent: the voice follows the language
+            russian = sum("а" <= c.lower() <= "я" or c in "ёЁ" for c in text) > len(text) * 0.2
+            robot_say.say(text, voice=ROBOT_VOICE["voice"] if russian else ROBOT_VOICE["voice_en"],
+                          robot=ROBOT_VOICE["robot"])
         except Exception as e:
             print(f"[voice] {type(e).__name__}: {e}", flush=True)
 
@@ -192,6 +197,7 @@ class Desk:
                     if q["id"] not in self.seen:
                         self.seen[q["id"]] = q
                         self.state.add("question", id=q["id"], qkind=q["kind"], message=q["message"])
+                        speak(q["message"] + " Say yes or no.")      # asked aloud; tools/robot_ears.py hears the answer
                 with self.state.lock:
                     self.state.pending, self.state.desk = qs, "attached"
             except Exception:

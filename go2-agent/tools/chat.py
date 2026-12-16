@@ -72,7 +72,9 @@ def follow_robot(target: str, key: Path) -> None:
     def loop():
         while True:
             subprocess.run(["rsync", "-az", "--delete", "-e",
-                            f"ssh -i {key} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5",
+                            # tools/robot_link.py passes its shared connection, opened by password
+                            os.environ.get("GO2_SSH_CMD")
+                            or f"ssh -i {key} -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5",
                             f"{target}:/root/go2-agent/runs/live-current/", f"{LIVE}/"],
                            capture_output=True)
             time.sleep(0.5)
